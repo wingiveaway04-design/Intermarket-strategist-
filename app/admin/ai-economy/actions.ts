@@ -31,31 +31,56 @@ export async function createAiEconomyBrief(formData: FormData) {
   }).select("id").single();
   if (error) throw new Error(error.message);
 
-  await supabase.from("ai_economy_audit_log").insert({
+  const { error: auditError } = await supabase.from("ai_economy_audit_log").insert({
     actor_id: user.id, action: "brief_created", entity_type: "brief", entity_id: data.id,
     details: { ai_generated: aiGenerated, initial_status: "draft" },
   });
+  if (auditError) throw new Error("Brief saved, but its audit record could not be written. Contact support before continuing.");
   redirect("/admin/ai-economy");
 }
 
 export async function setAiEconomyBriefStatus(formData: FormData) {
   const { supabase, user } = await requireAdmin();
   const id = String(formData.get("id") || "");
-  const status = String(formData.get("status") || "");
+  const requestedStatus = String(formData.get("status") || "");
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid brief identifier.");
-  if (!["draft", "review", "published", "archived"].includes(status)) throw new Error("Invalid publication status.");
 
-  const update: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
-  if (status === "published") {
-    update.published_at = new Date().toISOString();
+  const { data: current, error: readError } = await supabase
+    .from("ai_economy_briefs").select("status").eq("id", id).maybeSingle();
+  if (readError || !current) throw new Error("Research brief not found.");
+
+  const allowedTransitions: Record<string, string[]> = {
+    draft: ["review"],
+    review: ["draft", "published"],
+    published: ["archived"],
+    archived: ["draft"],
+  };
+  if (!allowedTransitions[current.status]?.includes(requestedStatus)) {
+    throw new Error("That publication transition is not allowed. Refresh the control room and try again.");
+  }
+
+  const now = new Date().toISOString();
+  const update: Record<string, unknown> = { status: requestedStatus, updated_at: now };
+  if (requestedStatus === "published") {
+    update.published_at = now;
     update.reviewed_by = user.id;
   }
-  const { error } = await supabase.from("ai_economy_briefs").update(update).eq("id", id);
-  if (error) throw new Error(error.message);
+  if (requestedStatus === "draft") {
+    update.published_at = null;
+    update.reviewed_by = null;
+  }
 
-  await supabase.from("ai_economy_audit_log").insert({
-    actor_id: user.id, action: status === "published" ? "brief_published" : "brief_status_changed",
-    entity_type: "brief", entity_id: id, details: { status },
+  const { data: updated, error: updateError } = await supabase
+    .from("ai_economy_briefs").update(update).eq("id", id).eq("status", current.status)
+    .select("id").maybeSingle();
+  if (updateError || !updated) throw new Error("The brief changed before this action completed. Refresh and try again.");
+
+  const { error: auditError } = await supabase.from("ai_economy_audit_log").insert({
+    actor_id: user.id,
+    action: requestedStatus === "published" ? "brief_published" : "brief_status_changed",
+    entity_type: "brief", entity_id: id,
+    details: { from: current.status, to: requestedStatus },
   });
+  if (auditError) throw new Error("Status changed, but the audit record failed. Contact support before continuing.");
   redirect("/admin/ai-economy");
 }
