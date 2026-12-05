@@ -73,7 +73,8 @@ async function getActiveSource(supabase: ReturnType<typeof createAdminClient>, k
   const { data, error } = await supabase.from("ai_economy_sources")
     .select("id,name,base_url,is_active,trust_level")
     .eq("source_key", key).maybeSingle();
-  if (error || !data) throw new Error(`Source registry entry missing: ${key}`);
+  if (error) throw new Error(`Source registry lookup failed for ${key}: ${error.code || "unknown"} — ${error.message}`);
+  if (!data) throw new Error(`Source registry entry not found: ${key}`);
   if (!data.is_active) throw new Error(`Source is disabled: ${data.name}`);
   return data;
 }
