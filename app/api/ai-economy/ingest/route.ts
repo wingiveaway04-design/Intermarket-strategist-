@@ -6,7 +6,6 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const SEC_USER_AGENT = "Intermarket Strategist research operations (abdulkadir.intermarket@gmail.com)";
-const FARSIDE_URL = "https://farside.co.uk/bitcoin-etf-flow-all-data/";
 
 type SecFact = {
   start?: string;
@@ -203,68 +202,86 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
   }
 }
 
+type TftcEtfDay = {
+  date: string;
+  netFlowUsd: number;
+  vendorNetFlowUsd?: number | null;
+  totalNetAssetsUsd?: number | null;
+  btcCloseUsd?: number | null;
+  perEtfUsd?: Record<string, number | null> | null;
+};
+
+type TftcEtfDataset = {
+  name?: string;
+  trackerName?: string;
+  attribution?: string;
+  license?: string;
+  sources?: string;
+  updatedThrough?: string;
+  days?: TftcEtfDay[];
+};
+
 async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClient>) {
-  const source = await getActiveSource(supabase, "farside-btc-etf-flows");
+  const source = await getActiveSource(supabase, "tftc-btc-etf-flows");
   const runId = await startRun(supabase, source.id, "bitcoin-spot-etf-net-flows");
   let received = 0;
   let written = 0;
 
   try {
-    const response = await fetch(FARSIDE_URL, {
-      headers: { "User-Agent": "Intermarket Strategist research operations", "Accept": "text/html" },
+    const datasetUrl = source.base_url || "https://www.tftc.io/bitcoin-etf-flows/data.json";
+    const response = await fetch(datasetUrl, {
+      headers: { "User-Agent": "Intermarket Strategist research operations (abdulkadir.intermarket@gmail.com)", "Accept": "application/json" },
       cache: "no-store",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(25000),
     });
-    if (!response.ok) throw new Error(`Farside returned HTTP ${response.status}`);
-    const html = await response.text();
-    const tableRows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(match =>
-      [...match[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => htmlCellText(cell[1]))
-    );
-    const header = tableRows.find(row => row[0]?.toLowerCase() === "date" && row.some(cell => cell.toLowerCase() === "total"));
-    if (!header) throw new Error("Could not identify the Bitcoin ETF flow table header.");
-    const totalIndex = header.findIndex(cell => cell.toLowerCase() === "total");
-    const flowRows = tableRows.filter(row => row.length > totalIndex && parseFarsideDate(row[0]) && row[0].toLowerCase() !== "total");
-    const parsed = flowRows.map(row => {
-      const period = parseFarsideDate(row[0]);
-      const total = parseUsMillions(row[totalIndex]);
-      if (!period || total === null) return null;
-      const fundFlows: Record<string, number | null> = {};
-      header.slice(1, totalIndex).forEach((fund, index) => {
-        fundFlows[fund] = parseUsMillions(row[index + 1] || "");
-      });
-      return { period, total, fundFlows };
-    }).filter((row): row is { period: string; total: number; fundFlows: Record<string, number | null> } => row !== null);
+    if (!response.ok) throw new Error(`TFTC ETF dataset returned HTTP ${response.status}`);
+    const dataset = await response.json() as TftcEtfDataset;
+    if (!Array.isArray(dataset.days)) {
+      throw new Error("TFTC ETF dataset schema mismatch: expected a days array.");
+    }
 
-    if (!parsed.length) throw new Error("The ETF flow table was found, but it contained no parseable daily observations.");
+    const parsed = dataset.days.filter((row): row is TftcEtfDay =>
+      Boolean(row && /^\\d{4}-\\d{2}-\\d{2}$/.test(row.date)) &&
+      Number.isFinite(row.netFlowUsd)
+    );
+    if (!parsed.length) throw new Error("TFTC ETF dataset contained no valid daily observations.");
     received = parsed.length;
+
     const seriesId = await upsertSeries(supabase, {
-      series_key: "btc_spot_etf_net_flows_usd_mn",
+      series_key: "btc_spot_etf_net_flows_usd",
       label: "U.S. spot Bitcoin ETF aggregate net flows",
       category: "capital_flows",
-      unit: "USD million",
+      unit: "USD",
       frequency: "daily",
-      description: "Daily aggregate net flows across U.S. spot Bitcoin ETFs, sourced from Farside Investors. Secondary data source; verify material observations against issuer disclosures where available.",
+      description: "Daily aggregate net flows across U.S. spot Bitcoin ETFs, sourced from The Commoner Bitcoin ETF Tracker by TFTC. Values are USD, not USD millions. Secondary aggregated dataset; verify material observations against issuer disclosures where available.",
       source_id: source.id,
     });
 
     const observations = parsed.map(row => ({
       series_id: seriesId,
       source_id: source.id,
-      period_start: row.period,
-      period_end: row.period,
+      period_start: row.date,
+      period_end: row.date,
       observed_at: new Date().toISOString(),
-      value: row.total,
-      unit: "USD million",
-      source_url: FARSIDE_URL,
-      source_label: "Farside Investors — Bitcoin ETF Flow (US$m)",
+      value: row.netFlowUsd,
+      unit: "USD",
+      source_url: datasetUrl,
+      source_label: "The Commoner Bitcoin ETF Tracker by TFTC",
       metadata: {
-        provider: "Farside Investors",
-        source_trust: "secondary",
-        reported_total_usd_millions: row.total,
-        individual_fund_flows_usd_millions: row.fundFlows,
-        disclaimer: "Third-party aggregated flow estimates; not direct issuer filings. Confirm significant changes against fund issuer data.",
+        provider: "The Commoner Bitcoin ETF Tracker by TFTC",
+        attribution: dataset.attribution || "Source: The Commoner Bitcoin ETF Tracker by TFTC (tftc.io/bitcoin-etf-flows).",
+        license: dataset.license || "CC BY 4.0",
+        underlying_sources: dataset.sources ?? null,
+        updated_through: dataset.updatedThrough ?? null,
+        reported_total_usd: row.netFlowUsd,
+        vendor_total_usd: row.vendorNetFlowUsd ?? null,
+        total_net_assets_usd: row.totalNetAssetsUsd ?? null,
+        btc_reference_price_usd: row.btcCloseUsd ?? null,
+        individual_fund_flows_usd: row.perEtfUsd ?? null,
+        methodology_note: "netFlowUsd is the tracker's aggregate Total. Null or missing per-fund values remain null and are not interpreted as zero. Data is published after the US trading session and may be revised.",
       },
     }));
+
     for (let offset = 0; offset < observations.length; offset += 100) {
       const batch = observations.slice(offset, offset + 100);
       const { error } = await supabase.from("ai_economy_observations")
