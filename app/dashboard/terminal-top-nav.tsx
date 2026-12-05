@@ -89,6 +89,15 @@ export default function TerminalTopNav({ isPremium, isAdmin }: { isPremium: bool
                   </div>
                 </section>
               ))}
+              {isPremium && (
+                <section>
+                  <h2 className="mb-2 text-[9px] font-bold uppercase tracking-[.18em] text-cyan-200">AI Economy Intelligence</h2>
+                  <Link href="/ai-economy" onClick={() => setOpen(false)} className="group block rounded-xl border border-cyan-200/15 bg-cyan-200/[.04] px-3 py-3 transition hover:border-cyan-200/30 hover:bg-cyan-200/[.08]">
+                    <span className="block text-xs font-semibold text-cyan-100 group-hover:text-white">AI Economy Intelligence <span className="ml-1 text-[9px] text-emerald-200">PREMIUM</span></span>
+                    <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">AI capex, energy, institutional flows, macro transmission and asset scenarios.</span>
+                  </Link>
+                </section>
+              )}
             </div>
 
             <div className="mt-4 border-t border-white/[.07] pt-3">
