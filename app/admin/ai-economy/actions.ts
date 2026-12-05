@@ -12,6 +12,78 @@ async function requireAdmin() {
   return { supabase, user };
 }
 
+function parseSourceForm(formData: FormData) {
+  const name = String(formData.get("name") || "").trim();
+  const category = String(formData.get("category") || "");
+  const baseUrl = String(formData.get("base_url") || "").trim();
+  const trustLevel = String(formData.get("trust_level") || "");
+  if (name.length < 2 || name.length > 120) throw new Error("Source name must be between 2 and 120 characters.");
+  if (!["official", "market_data", "news", "research"].includes(category)) throw new Error("Choose a valid source category.");
+  if (!["primary", "secondary", "tertiary"].includes(trustLevel)) throw new Error("Choose a valid source trust level.");
+  let parsedUrl: URL;
+  try { parsedUrl = new URL(baseUrl); } catch { throw new Error("Enter a valid source URL."); }
+  if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+    throw new Error("Source URLs must use HTTPS and cannot contain embedded credentials.");
+  }
+  return { name, category, base_url: parsedUrl.toString(), trust_level: trustLevel };
+}
+
+function sourceKeyFromName(name: string) {
+  const key = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+  if (!key) throw new Error("Source name must contain letters or numbers.");
+  return key;
+}
+
+export async function createAiEconomySource(formData: FormData) {
+  const { supabase, user } = await requireAdmin();
+  const source = parseSourceForm(formData);
+  const { data, error } = await supabase.from("ai_economy_sources").insert({
+    ...source, source_key: sourceKeyFromName(source.name), is_active: true,
+  }).select("id").single();
+  if (error) throw new Error(error.message);
+  const { error: auditError } = await supabase.from("ai_economy_audit_log").insert({
+    actor_id: user.id, action: "source_created", entity_type: "source", entity_id: data.id,
+    details: { name: source.name, category: source.category, trust_level: source.trust_level },
+  });
+  if (auditError) throw new Error("Source saved, but its audit record could not be written. Contact support before continuing.");
+  redirect("/admin/ai-economy");
+}
+
+export async function updateAiEconomySource(formData: FormData) {
+  const { supabase, user } = await requireAdmin();
+  const id = String(formData.get("id") || "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid source identifier.");
+  const source = parseSourceForm(formData);
+  const { data, error } = await supabase.from("ai_economy_sources").update({
+    ...source, updated_at: new Date().toISOString(),
+  }).eq("id", id).select("id").maybeSingle();
+  if (error || !data) throw new Error(error?.message || "Source not found.");
+  const { error: auditError } = await supabase.from("ai_economy_audit_log").insert({
+    actor_id: user.id, action: "source_updated", entity_type: "source", entity_id: id,
+    details: { name: source.name, category: source.category, trust_level: source.trust_level },
+  });
+  if (auditError) throw new Error("Source updated, but its audit record failed. Contact support before continuing.");
+  redirect("/admin/ai-economy");
+}
+
+export async function setAiEconomySourceActive(formData: FormData) {
+  const { supabase, user } = await requireAdmin();
+  const id = String(formData.get("id") || "");
+  const activeValue = String(formData.get("is_active") || "");
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !["true", "false"].includes(activeValue)) throw new Error("Invalid source update.");
+  const isActive = activeValue === "true";
+  const { data, error } = await supabase.from("ai_economy_sources")
+    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .eq("id", id).select("id").maybeSingle();
+  if (error || !data) throw new Error(error?.message || "Source not found.");
+  const { error: auditError } = await supabase.from("ai_economy_audit_log").insert({
+    actor_id: user.id, action: isActive ? "source_enabled" : "source_disabled",
+    entity_type: "source", entity_id: id, details: { is_active: isActive },
+  });
+  if (auditError) throw new Error("Source status changed, but its audit record failed. Contact support before continuing.");
+  redirect("/admin/ai-economy");
+}
+
 export async function createAiEconomyBrief(formData: FormData) {
   const { supabase, user } = await requireAdmin();
   const title = String(formData.get("title") || "").trim();
