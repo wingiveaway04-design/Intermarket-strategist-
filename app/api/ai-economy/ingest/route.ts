@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -278,13 +279,7 @@ async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClie
   }
 }
 
-export async function GET(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-  if (!cronSecret) return Response.json({ error: "CRON_SECRET is not configured." }, { status: 503 });
-  if (request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
-    return Response.json({ error: "Unauthorized." }, { status: 401 });
-  }
-
+async function executeIngestion() {
   try {
     const supabase = createAdminClient();
     const results: Array<Record<string, unknown>> = [];
@@ -304,4 +299,33 @@ export async function GET(request: Request) {
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Ingestion service failed." }, { status: 500 });
   }
+}
+
+export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) return Response.json({ error: "CRON_SECRET is not configured." }, { status: 503 });
+  if (request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
+    return Response.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  return executeIngestion();
+}
+
+export async function POST(request: Request) {
+  const origin = request.headers.get("origin");
+  if (!origin || new URL(request.url).origin !== origin) {
+    return Response.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
+
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (profile?.role !== "admin") return Response.json({ error: "Administrator access required." }, { status: 403 });
+
+  if (!process.env.CRON_SECRET) {
+    return Response.json({ error: "The ingestion secret is not configured on the server." }, { status: 503 });
+  }
+
+  return executeIngestion();
 }
