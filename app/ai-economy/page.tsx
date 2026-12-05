@@ -85,7 +85,7 @@ export default async function AiEconomyPage() {
           <div className="mt-4 space-y-3">
             {latestBrief ? briefs?.map(brief => <article key={brief.id} className="rounded-xl border border-white/[.07] bg-black/10 p-4">
               <p className="text-[9px] uppercase tracking-[.15em] text-slate-500">{brief.published_at ? new Date(brief.published_at).toLocaleDateString("en-NG", { dateStyle: "medium", timeZone: "Africa/Lagos" }) : "Published"}</p>
-              <h3 className="mt-2 text-sm font-semibold text-slate-100">{brief.title}</h3>
+              <Link href={"/ai-economy/" + brief.slug} className="mt-2 block text-sm font-semibold text-slate-100 hover:text-cyan-100">{brief.title} ↗</Link>
               <p className="mt-2 text-xs leading-6 text-slate-400">{brief.summary}</p>
             </article>) : <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs leading-6 text-slate-500">No AI Economy brief has been approved and published yet. New research will appear here after analyst review.</div>}
           </div>
