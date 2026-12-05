@@ -1,0 +1,113 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+
+const ASSETS = [
+  { symbol: "XAUUSD", name: "Gold", note: "Real yields, energy inflation, reserve demand and risk hedging" },
+  { symbol: "NAS100", name: "Nasdaq 100", note: "AI capex, semiconductor earnings, discount rates and productivity" },
+  { symbol: "BTCUSD", name: "Bitcoin", note: "Liquidity, ETF net flows, real yields and risk appetite" },
+  { symbol: "DXY", name: "US Dollar Index", note: "Relative growth, rate expectations and safe-haven demand" },
+];
+
+export default async function AiEconomyPage() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const [{ data: profile }, { data: premium }] = await Promise.all([
+    supabase.from("profiles").select("role").eq("id", user.id).maybeSingle(),
+    supabase.rpc("has_premium_access", { check_user_id: user.id }),
+  ]);
+  const isAdmin = profile?.role === "admin";
+  if (!isAdmin && !premium) redirect("/pricing?feature=ai-economy");
+
+  const [{ data: briefs }, { data: impacts }, { data: series }, { data: runs }] = await Promise.all([
+    supabase.from("ai_economy_briefs").select("id,slug,title,summary,published_at,created_at").eq("status", "published").order("published_at", { ascending: false }).limit(4),
+    supabase.from("ai_economy_market_impacts").select("id,asset,bias,confidence,horizon,rationale,brief_id,scenario_id").order("created_at", { ascending: false }).limit(12),
+    supabase.from("ai_economy_series").select("id,label,category,unit,updated_at").eq("is_active", true).order("label").limit(8),
+    supabase.from("ai_economy_ingestion_runs").select("status,finished_at,started_at").order("started_at", { ascending: false }).limit(1),
+  ]);
+
+  const latestRun = runs?.[0];
+  const latestBrief = briefs?.[0];
+  const biasTone: Record<string, string> = {
+    bullish: "border-emerald-300/20 bg-emerald-300/[.07] text-emerald-200",
+    bearish: "border-rose-300/20 bg-rose-300/[.07] text-rose-200",
+    neutral: "border-slate-300/15 bg-white/[.04] text-slate-300",
+    mixed: "border-amber-300/20 bg-amber-300/[.07] text-amber-200",
+  };
+
+  return <main className="min-h-screen bg-[#07111f] px-4 py-7 text-slate-100 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <Link href="/dashboard" className="text-xs text-cyan-200 hover:text-cyan-100">← AIS Terminal</Link>
+          <p className="mt-5 text-[10px] font-bold uppercase tracking-[.2em] text-cyan-200/70">Premium intelligence desk</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">AI Economy Intelligence</h1>
+          <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-400">Track how AI infrastructure investment, compute demand, energy constraints, corporate capital expenditure and productivity transmit into macro conditions and cross-asset markets.</p>
+        </div>
+        {isAdmin && <Link href="/admin/ai-economy" className="rounded-xl border border-cyan-200/20 bg-cyan-200/[.06] px-4 py-2.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-200/[.1]">Research control room ↗</Link>}
+      </div>
+
+      <section className="mt-7 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ["Published briefs", String(briefs?.length ?? 0), "Latest analyst-approved research"],
+          ["Tracked indicators", String(series?.length ?? 0), "Configured economic and industry series"],
+          ["Market impact views", String(impacts?.length ?? 0), "Latest published asset assessments"],
+          ["Data pipeline", latestRun ? latestRun.status.toUpperCase() : "NOT STARTED", latestRun?.finished_at ? "Last run " + new Date(latestRun.finished_at).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" }) + " WAT" : "No ingestion run recorded"],
+        ].map(([label, value, note]) => <div key={label} className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-slate-500">{label}</p>
+          <p className="mt-3 text-2xl font-semibold text-slate-100">{value}</p>
+          <p className="mt-1 text-xs text-slate-500">{note}</p>
+        </div>)}
+      </section>
+
+      <section className="mt-8">
+        <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[.17em] text-cyan-200/70">Cross-asset transmission</p><h2 className="mt-1 text-xl font-semibold">What the AI economy means for markets</h2></div><span className="text-[10px] text-slate-500">Analyst assessments · not live signals</span></div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {ASSETS.map(asset => <article key={asset.symbol} className="rounded-2xl border border-white/[.08] bg-[linear-gradient(145deg,#11243a,#0b1929)] p-4">
+            <p className="text-[10px] font-bold tracking-[.15em] text-cyan-200">{asset.symbol}</p>
+            <h3 className="mt-2 text-lg font-semibold">{asset.name}</h3>
+            <p className="mt-2 text-xs leading-6 text-slate-400">{asset.note}</p>
+            <div className="mt-4 border-t border-white/[.07] pt-3">
+              {impacts?.filter(item => item.asset === asset.symbol).slice(0, 2).length ? impacts.filter(item => item.asset === asset.symbol).slice(0, 2).map(item => <div key={item.id} className="mb-2 last:mb-0">
+                <span className={"inline-flex rounded-full border px-2 py-1 text-[9px] font-bold uppercase " + (biasTone[item.bias] || biasTone.neutral)}>{item.bias} · {item.confidence}</span>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">{item.rationale}</p>
+              </div>) : <p className="text-[11px] text-slate-500">No analyst impact assessment published yet.</p>}
+            </div>
+          </article>)}
+        </div>
+      </section>
+
+      <section className="mt-8 grid gap-5 lg:grid-cols-[1.15fr_.85fr]">
+        <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
+          <div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Research feed</p><h2 className="mt-1 text-lg font-semibold">Latest analyst briefs</h2></div><span className="text-[10px] text-slate-500">Reviewed before publication</span></div>
+          <div className="mt-4 space-y-3">
+            {latestBrief ? briefs?.map(brief => <article key={brief.id} className="rounded-xl border border-white/[.07] bg-black/10 p-4">
+              <p className="text-[9px] uppercase tracking-[.15em] text-slate-500">{brief.published_at ? new Date(brief.published_at).toLocaleDateString("en-NG", { dateStyle: "medium", timeZone: "Africa/Lagos" }) : "Published"}</p>
+              <h3 className="mt-2 text-sm font-semibold text-slate-100">{brief.title}</h3>
+              <p className="mt-2 text-xs leading-6 text-slate-400">{brief.summary}</p>
+            </article>) : <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs leading-6 text-slate-500">No AI Economy brief has been approved and published yet. New research will appear here after analyst review.</div>}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
+          <p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Research coverage</p><h2 className="mt-1 text-lg font-semibold">Intelligence modules</h2>
+          <div className="mt-4 space-y-2">
+            {[
+              ["AI infrastructure", "Semiconductors, compute capacity, data-centre investment"],
+              ["Energy & commodities", "Power demand, grid constraints, gas, copper and uranium"],
+              ["Corporate capex", "Hyperscaler spending, earnings guidance and supply chains"],
+              ["Institutional flows", "BTC ETF flows, liquidity and capital allocation"],
+              ["Macro transmission", "Growth, inflation, productivity, yields and policy"],
+              ["Scenarios", "Bull, base, bear and tail-risk paths with invalidation levels"],
+            ].map(([title, description]) => <div key={title} className="rounded-xl border border-white/[.06] bg-black/10 p-3">
+              <p className="text-xs font-semibold text-slate-200">{title}</p><p className="mt-1 text-[11px] leading-5 text-slate-500">{description}</p>
+            </div>)}
+          </div>
+          <p className="mt-4 text-[10px] leading-5 text-slate-500">Data freshness is reported from the last successful ingestion. Empty modules mean the dataset has not yet been populated; no market values are fabricated.</p>
+        </div>
+      </section>
+      <p className="mt-7 text-[10px] leading-5 text-slate-600">Research for educational and analytical purposes. Market impact assessments are conditional scenarios, not guarantees or personalized investment recommendations.</p>
+    </div>
+  </main>;
+}
