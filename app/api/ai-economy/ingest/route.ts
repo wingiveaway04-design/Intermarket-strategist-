@@ -241,7 +241,7 @@ async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClie
     }
 
     const parsed = dataset.days.filter((row): row is TftcEtfDay =>
-      Boolean(row && /^\\d{4}-\\d{2}-\\d{2}$/.test(row.date)) &&
+      Boolean(row && /^\d{4}-\d{2}-\d{2}$/.test(row.date)) &&
       Number.isFinite(row.netFlowUsd)
     );
     if (!parsed.length) throw new Error("TFTC ETF dataset contained no valid daily observations.");
