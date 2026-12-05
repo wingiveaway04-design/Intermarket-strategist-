@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import RunAiEconomyIngestion from "./run-ingestion-button";
 import {
   createAiEconomySource,
   setAiEconomyBriefStatus,
@@ -82,7 +83,7 @@ export default async function AiEconomyAdminPage() {
       </section>
 
       <section className="mt-5 rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
-        <h2 className="text-lg font-semibold">Recent ingestion runs</h2>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Recent ingestion runs</h2><p className="mt-1 text-xs text-slate-500">Manual collection is restricted to authenticated administrators. Re-running is safe for matching observations because writes are upserted.</p></div><RunAiEconomyIngestion /></div>
         <div className="mt-3 space-y-2">{runs?.length ? runs.map(run => <div key={run.id} className="rounded-xl border border-white/[.06] p-3"><div className="flex items-center justify-between gap-3"><p className="text-xs font-medium">{run.job_key}</p><span className="text-[10px] uppercase text-cyan-200">{run.status}</span></div><p className="mt-1 text-[10px] text-slate-500">{run.records_written} written / {run.records_received} received · {new Date(run.started_at).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Lagos" })}</p>{run.error_summary && <p className="mt-2 text-[10px] text-rose-300">{run.error_summary}</p>}</div>) : <p className="py-4 text-xs text-slate-500">No ingestion runs recorded. Data collection has not been enabled yet.</p>}</div>
       </section>
     </div>
