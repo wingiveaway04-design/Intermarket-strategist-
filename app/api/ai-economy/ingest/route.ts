@@ -1,0 +1,307 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const SEC_USER_AGENT = "Intermarket Strategist research operations (abdulkadir.intermarket@gmail.com)";
+const FARSIDE_URL = "https://farside.co.uk/bitcoin-etf-flow-all-data/";
+
+type SecFact = {
+  start?: string;
+  end?: string;
+  val: number;
+  form?: string;
+  fp?: string;
+  filed?: string;
+  accn?: string;
+  fy?: number;
+};
+
+type SecCompanyFacts = {
+  entityName?: string;
+  facts?: {
+    "us-gaap"?: {
+      PaymentsToAcquirePropertyPlantAndEquipment?: {
+        units?: Record<string, SecFact[]>;
+      };
+    };
+  };
+};
+
+const companies = [
+  { ticker: "MSFT", name: "Microsoft", cik: "0000789019" },
+  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044" },
+  { ticker: "AMZN", name: "Amazon", cik: "0001018724" },
+  { ticker: "META", name: "Meta Platforms", cik: "0001326801" },
+  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810" },
+];
+
+function parseUsMillions(value: string) {
+  const cleaned = value.trim().replace(/,/g, "");
+  if (!cleaned || cleaned === "-" || cleaned === "—") return null;
+  const negative = /^\(.*\)$/.test(cleaned);
+  const numeric = Number(cleaned.replace(/[()]/g, ""));
+  return Number.isFinite(numeric) ? (negative ? -numeric : numeric) : null;
+}
+
+function parseFarsideDate(value: string) {
+  const match = value.trim().match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/);
+  if (!match) return null;
+  const months: Record<string, string> = {
+    Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06",
+    Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12",
+  };
+  const month = months[match[2]];
+  if (!month) return null;
+  return `${match[3]}-${month}-${match[1].padStart(2, "0")}`;
+}
+
+function htmlCellText(value: string) {
+  return value.replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&minus;/gi, "-")
+    .replace(/&#8211;|&ndash;/gi, "–")
+    .replace(/&#8217;|&rsquo;/gi, "’")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function getActiveSource(supabase: ReturnType<typeof createAdminClient>, key: string) {
+  const { data, error } = await supabase.from("ai_economy_sources")
+    .select("id,name,base_url,is_active,trust_level")
+    .eq("source_key", key).maybeSingle();
+  if (error || !data) throw new Error(`Source registry entry missing: ${key}`);
+  if (!data.is_active) throw new Error(`Source is disabled: ${data.name}`);
+  return data;
+}
+
+async function startRun(supabase: ReturnType<typeof createAdminClient>, sourceId: string, jobKey: string) {
+  const { data, error } = await supabase.from("ai_economy_ingestion_runs")
+    .insert({ source_id: sourceId, job_key: jobKey, status: "running" })
+    .select("id").single();
+  if (error || !data) throw new Error(error?.message || "Could not create ingestion run.");
+  return data.id as string;
+}
+
+async function finishRun(
+  supabase: ReturnType<typeof createAdminClient>,
+  runId: string,
+  status: "succeeded" | "partial" | "failed",
+  received: number,
+  written: number,
+  errorSummary?: string,
+) {
+  const { error } = await supabase.from("ai_economy_ingestion_runs").update({
+    status, records_received: received, records_written: written,
+    error_summary: errorSummary ? errorSummary.slice(0, 1000) : null,
+    finished_at: new Date().toISOString(),
+  }).eq("id", runId);
+  if (error) throw new Error(`Could not finalize ingestion run: ${error.message}`);
+}
+
+async function upsertSeries(
+  supabase: ReturnType<typeof createAdminClient>,
+  series: { series_key: string; label: string; category: string; unit: string; frequency: string; description: string; source_id: string },
+) {
+  const { data, error } = await supabase.from("ai_economy_series")
+    .upsert({ ...series, is_active: true }, { onConflict: "series_key" })
+    .select("id").single();
+  if (error || !data) throw new Error(error?.message || "Could not register data series.");
+  return data.id as string;
+}
+
+async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
+  const source = await getActiveSource(supabase, "sec-edgar");
+  const runId = await startRun(supabase, source.id, "sec-company-capex");
+  let received = 0;
+  let written = 0;
+  const errors: string[] = [];
+
+  try {
+    for (let index = 0; index < companies.length; index++) {
+      const company = companies[index];
+      if (index > 0) await new Promise(resolve => setTimeout(resolve, 1200));
+      const apiUrl = `https://data.sec.gov/api/xbrl/companyfacts/CIK${company.cik}.json`;
+      try {
+        const response = await fetch(apiUrl, {
+          headers: { "User-Agent": SEC_USER_AGENT, "Accept": "application/json" },
+          cache: "no-store",
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok) throw new Error(`SEC returned HTTP ${response.status}`);
+        const facts = await response.json() as SecCompanyFacts;
+        const annualFacts = facts.facts?.["us-gaap"]?.PaymentsToAcquirePropertyPlantAndEquipment?.units?.USD ?? [];
+        const selected = new Map<string, SecFact>();
+        for (const fact of annualFacts) {
+          if (fact.form !== "10-K" || fact.fp !== "FY" || !fact.start || !fact.end || !Number.isFinite(fact.val)) continue;
+          const durationDays = (Date.parse(fact.end) - Date.parse(fact.start)) / 86400000;
+          if (durationDays < 330 || durationDays > 400) continue;
+          const previous = selected.get(fact.end);
+          if (!previous || String(fact.filed || "") > String(previous.filed || "")) selected.set(fact.end, fact);
+        }
+        const periods = [...selected.values()].sort((a, b) => String(a.end).localeCompare(String(b.end))).slice(-8);
+        received += periods.length;
+        if (!periods.length) {
+          errors.push(`${company.ticker}: no comparable annual capex facts in SEC companyfacts`);
+          continue;
+        }
+
+        const seriesId = await upsertSeries(supabase, {
+          series_key: `company_capex_${company.ticker.toLowerCase()}_usd`,
+          label: `Annual capital expenditures — ${company.name} (${company.ticker})`,
+          category: "ai_capex",
+          unit: "USD",
+          frequency: "annual",
+          description: "Company-wide capital expenditures reported as payments to acquire property, plant and equipment. This is an infrastructure investment proxy, not an AI-only capex figure.",
+          source_id: source.id,
+        });
+
+        const observations = periods.map(fact => ({
+          series_id: seriesId,
+          source_id: source.id,
+          period_start: fact.start!,
+          period_end: fact.end!,
+          observed_at: new Date().toISOString(),
+          value: Math.abs(fact.val),
+          unit: "USD",
+          source_url: apiUrl,
+          source_label: `SEC CompanyFacts — ${company.name} (${company.ticker})`,
+          metadata: {
+            company: company.name,
+            ticker: company.ticker,
+            form: fact.form,
+            fiscal_period: fact.fp,
+            fiscal_year: fact.fy ?? null,
+            filed: fact.filed ?? null,
+            accession: fact.accn ?? null,
+            reported_value: fact.val,
+            reported_unit: "USD",
+            methodology: "Absolute value of the annual us-gaap:PaymentsToAcquirePropertyPlantAndEquipment fact. Company-wide capex; not AI-specific.",
+          },
+        }));
+        for (let offset = 0; offset < observations.length; offset += 100) {
+          const batch = observations.slice(offset, offset + 100);
+          const { error } = await supabase.from("ai_economy_observations")
+            .upsert(batch, { onConflict: "series_id,source_id,period_start,source_url" });
+          if (error) throw new Error(error.message);
+          written += batch.length;
+        }
+      } catch (error) {
+        errors.push(`${company.ticker}: ${error instanceof Error ? error.message : "unknown SEC ingestion error"}`);
+      }
+    }
+    const status = errors.length ? (written > 0 ? "partial" : "failed") : "succeeded";
+    await finishRun(supabase, runId, status, received, written, errors.join("; "));
+    return { job: "sec-company-capex", status, received, written, errors };
+  } catch (error) {
+    await finishRun(supabase, runId, written ? "partial" : "failed", received, written, error instanceof Error ? error.message : "Unknown error");
+    throw error;
+  }
+}
+
+async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClient>) {
+  const source = await getActiveSource(supabase, "farside-btc-etf-flows");
+  const runId = await startRun(supabase, source.id, "bitcoin-spot-etf-net-flows");
+  let received = 0;
+  let written = 0;
+
+  try {
+    const response = await fetch(FARSIDE_URL, {
+      headers: { "User-Agent": "Intermarket Strategist research operations", "Accept": "text/html" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw new Error(`Farside returned HTTP ${response.status}`);
+    const html = await response.text();
+    const tableRows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(match =>
+      [...match[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => htmlCellText(cell[1]))
+    );
+    const header = tableRows.find(row => row[0]?.toLowerCase() === "date" && row.some(cell => cell.toLowerCase() === "total"));
+    if (!header) throw new Error("Could not identify the Bitcoin ETF flow table header.");
+    const totalIndex = header.findIndex(cell => cell.toLowerCase() === "total");
+    const flowRows = tableRows.filter(row => row.length > totalIndex && parseFarsideDate(row[0]) && row[0].toLowerCase() !== "total");
+    const parsed = flowRows.map(row => {
+      const period = parseFarsideDate(row[0]);
+      const total = parseUsMillions(row[totalIndex]);
+      if (!period || total === null) return null;
+      const fundFlows: Record<string, number | null> = {};
+      header.slice(1, totalIndex).forEach((fund, index) => {
+        fundFlows[fund] = parseUsMillions(row[index + 1] || "");
+      });
+      return { period, total, fundFlows };
+    }).filter((row): row is { period: string; total: number; fundFlows: Record<string, number | null> } => row !== null);
+
+    if (!parsed.length) throw new Error("The ETF flow table was found, but it contained no parseable daily observations.");
+    received = parsed.length;
+    const seriesId = await upsertSeries(supabase, {
+      series_key: "btc_spot_etf_net_flows_usd_mn",
+      label: "U.S. spot Bitcoin ETF aggregate net flows",
+      category: "capital_flows",
+      unit: "USD million",
+      frequency: "daily",
+      description: "Daily aggregate net flows across U.S. spot Bitcoin ETFs, sourced from Farside Investors. Secondary data source; verify material observations against issuer disclosures where available.",
+      source_id: source.id,
+    });
+
+    const observations = parsed.map(row => ({
+      series_id: seriesId,
+      source_id: source.id,
+      period_start: row.period,
+      period_end: row.period,
+      observed_at: new Date().toISOString(),
+      value: row.total,
+      unit: "USD million",
+      source_url: FARSIDE_URL,
+      source_label: "Farside Investors — Bitcoin ETF Flow (US$m)",
+      metadata: {
+        provider: "Farside Investors",
+        source_trust: "secondary",
+        reported_total_usd_millions: row.total,
+        individual_fund_flows_usd_millions: row.fundFlows,
+        disclaimer: "Third-party aggregated flow estimates; not direct issuer filings. Confirm significant changes against fund issuer data.",
+      },
+    }));
+    for (let offset = 0; offset < observations.length; offset += 100) {
+      const batch = observations.slice(offset, offset + 100);
+      const { error } = await supabase.from("ai_economy_observations")
+        .upsert(batch, { onConflict: "series_id,source_id,period_start,source_url" });
+      if (error) throw new Error(error.message);
+      written += batch.length;
+    }
+    await finishRun(supabase, runId, "succeeded", received, written);
+    return { job: "bitcoin-spot-etf-net-flows", status: "succeeded", received, written };
+  } catch (error) {
+    await finishRun(supabase, runId, written ? "partial" : "failed", received, written, error instanceof Error ? error.message : "Unknown error");
+    throw error;
+  }
+}
+
+export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) return Response.json({ error: "CRON_SECRET is not configured." }, { status: 503 });
+  if (request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
+    return Response.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  try {
+    const supabase = createAdminClient();
+    const results: Array<Record<string, unknown>> = [];
+    const failures: string[] = [];
+
+    try { results.push(await ingestSecCapex(supabase)); }
+    catch (error) { failures.push(`SEC capex: ${error instanceof Error ? error.message : "unknown error"}`); }
+
+    try { results.push(await ingestBitcoinEtfFlows(supabase)); }
+    catch (error) { failures.push(`Bitcoin ETF flows: ${error instanceof Error ? error.message : "unknown error"}`); }
+
+    const allSucceeded = results.length === 2 && failures.length === 0 && results.every(result => result.status === "succeeded");
+    const anySucceeded = results.some(result => result.status === "succeeded" || result.status === "partial");
+    return Response.json({ status: allSucceeded ? "succeeded" : anySucceeded ? "partial" : "failed", results, failures }, {
+      status: allSucceeded ? 200 : anySucceeded ? 207 : 500,
+    });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Ingestion service failed." }, { status: 500 });
+  }
+}
