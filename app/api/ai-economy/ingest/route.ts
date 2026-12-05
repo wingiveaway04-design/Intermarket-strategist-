@@ -280,6 +280,9 @@ async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClie
 }
 
 async function executeIngestion() {
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return Response.json({ error: "Supabase server credentials are not configured for this deployment. Ask the project administrator to configure the Preview environment." }, { status: 503 });
+  }
   try {
     const supabase = createAdminClient();
     const results: Array<Record<string, unknown>> = [];
@@ -324,7 +327,10 @@ export async function POST(request: Request) {
   if (profile?.role !== "admin") return Response.json({ error: "Administrator access required." }, { status: 403 });
 
   if (!process.env.CRON_SECRET) {
-    return Response.json({ error: "The ingestion secret is not configured on the server." }, { status: 503 });
+    return Response.json({ error: "CRON_SECRET is not configured for this deployment. Ask the project administrator to configure the Preview environment." }, { status: 503 });
+  }
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY is not configured for this deployment. Ask the project administrator to configure the Preview environment." }, { status: 503 });
   }
 
   return executeIngestion();
