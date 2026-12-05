@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { setAiEconomyBriefStatus } from "./actions";
 
 export default async function AiEconomyAdminPage() {
   const supabase = await createClient();
@@ -27,12 +28,16 @@ export default async function AiEconomyAdminPage() {
       </div>
 
       <section className="mt-7 rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
-        <h2 className="text-lg font-semibold">Research publication queue</h2>
-        <p className="mt-1 text-xs text-slate-500">Drafts and review states are private to administrators. Publishing controls will be added with the research editor phase.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Research publication queue</h2><p className="mt-1 text-xs text-slate-500">Move drafts through analyst review. Publishing is a deliberate administrator action.</p></div><Link href="/admin/ai-economy/new" className="rounded-xl border border-cyan-200/25 bg-cyan-200/[.08] px-4 py-2.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-200/[.14]">＋ New research brief</Link></div>
         <div className="mt-4 divide-y divide-white/[.07]">
           {briefs?.length ? briefs.map(brief => <div key={brief.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div><p className="text-sm font-medium">{brief.title}</p><p className="mt-1 text-[10px] text-slate-500">{brief.ai_generated ? "AI-assisted draft" : "Analyst-created"} · {new Date(brief.created_at).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })}</p></div>
-            <span className="rounded-full border border-cyan-200/15 bg-cyan-200/[.05] px-3 py-1 text-[10px] uppercase text-cyan-100">{brief.status}</span>
+            <div className="flex flex-wrap items-center gap-2"><span className="rounded-full border border-cyan-200/15 bg-cyan-200/[.05] px-3 py-1 text-[10px] uppercase text-cyan-100">{brief.status}</span>
+              {brief.status === "draft" && <form action={setAiEconomyBriefStatus}><input type="hidden" name="id" value={brief.id}/><input type="hidden" name="status" value="review"/><button className="rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 hover:bg-white/[.05]">Submit for review</button></form>}
+              {brief.status === "review" && <form action={setAiEconomyBriefStatus}><input type="hidden" name="id" value={brief.id}/><input type="hidden" name="status" value="published"/><button className="rounded-lg border border-emerald-300/20 bg-emerald-300/[.08] px-3 py-2 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-300/[.14]">Approve & publish</button></form>}
+              {brief.status === "published" && <form action={setAiEconomyBriefStatus}><input type="hidden" name="id" value={brief.id}/><input type="hidden" name="status" value="archived"/><button className="rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 hover:bg-white/[.05]">Archive</button></form>}
+              {brief.status === "archived" && <form action={setAiEconomyBriefStatus}><input type="hidden" name="id" value={brief.id}/><input type="hidden" name="status" value="draft"/><button className="rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 hover:bg-white/[.05]">Restore to draft</button></form>}
+            </div>
           </div>) : <p className="py-5 text-xs text-slate-500">No AI Economy briefs have been created.</p>}
         </div>
       </section>
