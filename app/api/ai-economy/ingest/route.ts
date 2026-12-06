@@ -274,6 +274,135 @@ async function ingestSecQuarterlyCapex(supabase: ReturnType<typeof createAdminCl
   return {received:rows.length,written:rows.length};
 }
 
+
+async function ingestNvdaSupplementalQuarterlyCapex(
+  supabase: ReturnType<typeof createAdminClient>,
+  source: {id:string;name:string},
+  company: {ticker:string;name:string;cik:string},
+  facts: SecCompanyFacts,
+) {
+  if (company.ticker !== "NVDA") return {received:0,written:0,error:null as string|null};
+
+  const knownPeriods = SEC_CAPEX_TAGS.flatMap(tag => quarterlyFactsForTag(facts, tag));
+  const previous = knownPeriods.sort((a,b)=>b.end.localeCompare(a.end))[0];
+  if (!previous) return {received:0,written:0,error:null as string|null};
+
+  const expectedEnd = new Date(Date.parse(previous.end + "T00:00:00Z") + 91 * 86400000);
+  const expectedEndText = expectedEnd.toISOString().slice(0,10);
+  const filingWindowEnd = new Date(expectedEnd.getTime() + 45 * 86400000).toISOString().slice(0,10);
+  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + company.cik + ".json", {
+    headers: {"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},
+    cache:"no-store",
+    signal:AbortSignal.timeout(15000),
+  });
+  if (!submissionsResponse.ok) throw new Error("SEC submissions returned HTTP " + submissionsResponse.status);
+  const submissions = await submissionsResponse.json() as SecSubmissions;
+  const recent = submissions.filings?.recent;
+  if (!recent) throw new Error("SEC submissions response did not contain recent filing history.");
+
+  const candidates = (recent.form ?? []).map((form,index)=>({
+    form,
+    filingDate:recent.filingDate?.[index] ?? "",
+    accession:recent.accessionNumber?.[index] ?? "",
+  })).filter(row =>
+    row.form === "8-K" &&
+    row.filingDate >= expectedEndText &&
+    row.filingDate <= filingWindowEnd &&
+    /^\d{10}-\d{2}-\d{6}$/.test(row.accession)
+  ).sort((a,b)=>b.filingDate.localeCompare(a.filingDate));
+
+  for (const filing of candidates.slice(0,12)) {
+    const accessionPath = filing.accession.replace(/-/g,"");
+    const indexUrl = "https://www.sec.gov/Archives/edgar/data/" + String(Number(company.cik)) + "/" + accessionPath + "/index.json";
+    const indexResponse = await fetch(indexUrl, {
+      headers:{"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},
+      cache:"no-store",
+      signal:AbortSignal.timeout(10000),
+    });
+    if (!indexResponse.ok) continue;
+    const indexData = await indexResponse.json() as {directory?:{item?:Array<{name?:string}>}};
+    const exhibit = (indexData.directory?.item ?? []).find(item =>
+      /supplementalfinancialinfor.*\.html?$/i.test(item.name ?? "")
+    );
+    if (!exhibit?.name) continue;
+
+    const filingUrl = "https://www.sec.gov/Archives/edgar/data/" + String(Number(company.cik)) + "/" + accessionPath + "/" + exhibit.name;
+    const documentResponse = await fetch(filingUrl, {
+      headers:{"User-Agent":SEC_USER_AGENT,"Accept":"text/html,application/xhtml+xml"},
+      cache:"no-store",
+      signal:AbortSignal.timeout(15000),
+    });
+    if (!documentResponse.ok) continue;
+    const html = await documentResponse.text();
+    const plainText = htmlCellText(html
+      .replace(/<script[\s\S]*?<\/script>/gi," ")
+      .replace(/<style[\s\S]*?<\/style>/gi," ")
+      .replace(/<[^>]*>/g," ")
+      .replace(/&nbsp;|&#160;/gi," ")
+      .replace(/&#x([0-9a-f]+);/gi,(_,hex:string)=>String.fromCodePoint(parseInt(hex,16)))
+      .replace(/&#(\d+);/g,(_,code:string)=>String.fromCodePoint(Number(code)))
+      .replace(/\s+/g," "));
+    const dateMatch = plainText.match(/For the Quarter Ended\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
+    const rowMatch = html.match(/<tr\b[^>]*>[\s\S]*?Purchases related to property and equipment and intangible assets[\s\S]*?<\/tr>/i);
+    if (!dateMatch || !rowMatch) continue;
+    const cells = [...rowMatch[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
+      .map(match=>htmlCellText(match[1].replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ")));
+    const values = cells.slice(1).map(cell=>{
+      const cleaned=cell.replace(/[,$()\s]/g,"");
+      return /^-?\d+(?:\.\d+)?$/.test(cleaned) ? Math.abs(Number(cleaned)) : null;
+    }).filter((value):value is number=>value!==null);
+    if (!values.length) continue;
+    const periodEndDate = new Date(dateMatch[1] + " UTC");
+    if (!Number.isFinite(periodEndDate.getTime())) continue;
+    const periodEnd = periodEndDate.toISOString().slice(0,10);
+    const latestKnownEnd = knownPeriods.reduce((latest,item)=>item.end>latest?item.end:latest, "0000-00-00");
+    if (periodEnd <= latestKnownEnd) return {received:0,written:0,error:null as string|null};
+    const periodStart = new Date(Date.parse(previous.end + "T00:00:00Z") + 86400000).toISOString().slice(0,10);
+    if (periodEnd <= periodStart) continue;
+
+    const seriesId = await upsertSeries(supabase,{
+      series_key:"company_capex_quarterly_nvda_usd",
+      label:"Quarterly capital expenditures — NVIDIA (NVDA)",
+      category:"ai_capex",
+      unit:"USD",
+      frequency:"quarterly",
+      description:"Quarterly company-wide capex. SEC CompanyFacts is preferred; NVIDIA supplemental financial information is used as a filing-level fallback when the standard quarterly fact is not yet available. Not AI-specific.",
+      source_id:source.id,
+    });
+    const valueUsd = values[0] * 1000000;
+    const observation = {
+      series_id:seriesId,
+      source_id:source.id,
+      period_start:periodStart,
+      period_end:periodEnd,
+      observed_at:new Date().toISOString(),
+      value:valueUsd,
+      unit:"USD",
+      source_url:filingUrl,
+      source_label:"SEC Form 8-K Exhibit — NVIDIA Supplemental Financial Information",
+      metadata:{
+        company:company.name,
+        ticker:company.ticker,
+        form:"8-K EX-99.3",
+        fiscal_quarter:"Q3",
+        period_end:periodEnd,
+        filed:filing.filingDate,
+        accession:filing.accession,
+        reported_value_millions:values[0],
+        reported_unit:"USD millions",
+        xbrl_tag:null,
+        source_method:"issuer_supplemental_financial_information",
+        extraction_status:"validated_label_and_period",
+        methodology:"Exact cash-flow row labelled purchases related to property and equipment and intangible assets; first numeric period column is the reported three-month value. Converted from USD millions. Company-wide capex; not AI-specific.",
+      },
+    };
+    const {error}=await supabase.from("ai_economy_observations").upsert(observation,{onConflict:"series_id,source_id,period_start,source_url"});
+    if(error)throw new Error("Could not store NVIDIA supplemental quarterly capex: "+error.message);
+    return {received:1,written:1,error:null as string|null};
+  }
+  return {received:0,written:0,error:null as string|null};
+}
+
 async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
   const source = await getActiveSource(supabase, "sec-edgar");
   const runId = await startRun(supabase, source.id, "sec-company-capex");
@@ -295,6 +424,10 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         if (!response.ok) throw new Error(`SEC returned HTTP ${response.status}`);
         const facts = await response.json() as SecCompanyFacts;
         const quarterly = await ingestSecQuarterlyCapex(supabase, source, company, facts);
+        const supplementalQuarterly = await ingestNvdaSupplementalQuarterlyCapex(supabase, source, company, facts);
+        received += supplementalQuarterly.received;
+        written += supplementalQuarterly.written;
+        if (supplementalQuarterly.error) errors.push(`${company.ticker}: ${supplementalQuarterly.error}`);
         received += quarterly.received;
         written += quarterly.written;
         const selectedTag = chooseAnnualCapexFacts(facts);
