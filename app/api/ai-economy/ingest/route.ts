@@ -21,13 +21,47 @@ type SecFact = {
 type SecCompanyFacts = {
   entityName?: string;
   facts?: {
-    "us-gaap"?: {
-      PaymentsToAcquirePropertyPlantAndEquipment?: {
-        units?: Record<string, SecFact[]>;
-      };
-    };
+    "us-gaap"?: Record<string, {
+      units?: Record<string, SecFact[]>;
+    }>;
   };
 };
+
+// Issuers do not all use the same standard XBRL element for cash capex.
+// Keep the established tag first, then fall back to the standard productive-assets tag.
+const SEC_CAPEX_TAGS = [
+  "PaymentsToAcquirePropertyPlantAndEquipment",
+  "PaymentsToAcquireProductiveAssets",
+] as const;
+
+function annualFactsForTag(facts: SecCompanyFacts, tag: string) {
+  const values = facts.facts?.["us-gaap"]?.[tag]?.units?.USD ?? [];
+  const selected = new Map<string, SecFact>();
+  for (const fact of values) {
+    if (fact.form !== "10-K" || fact.fp !== "FY" || !fact.start || !fact.end || !Number.isFinite(fact.val)) continue;
+    const durationDays = (Date.parse(fact.end) - Date.parse(fact.start)) / 86400000;
+    if (durationDays < 330 || durationDays > 400) continue;
+    const previous = selected.get(fact.end);
+    if (!previous || String(fact.filed || "") > String(previous.filed || "")) selected.set(fact.end, fact);
+  }
+  return [...selected.values()].sort((a, b) => String(a.end).localeCompare(String(b.end))).slice(-8);
+}
+
+function chooseAnnualCapexFacts(facts: SecCompanyFacts) {
+  const candidates = SEC_CAPEX_TAGS.map((tag, priority) => ({
+    tag,
+    priority,
+    periods: annualFactsForTag(facts, tag),
+  })).filter(candidate => candidate.periods.length > 0);
+
+  candidates.sort((a, b) => {
+    const latestA = String(a.periods[a.periods.length - 1].end || "");
+    const latestB = String(b.periods[b.periods.length - 1].end || "");
+    return latestB.localeCompare(latestA) || a.priority - b.priority;
+  });
+
+  return candidates[0] ?? null;
+}
 
 const companies = [
   { ticker: "MSFT", name: "Microsoft", cik: "0000789019" },
@@ -133,19 +167,11 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         });
         if (!response.ok) throw new Error(`SEC returned HTTP ${response.status}`);
         const facts = await response.json() as SecCompanyFacts;
-        const annualFacts = facts.facts?.["us-gaap"]?.PaymentsToAcquirePropertyPlantAndEquipment?.units?.USD ?? [];
-        const selected = new Map<string, SecFact>();
-        for (const fact of annualFacts) {
-          if (fact.form !== "10-K" || fact.fp !== "FY" || !fact.start || !fact.end || !Number.isFinite(fact.val)) continue;
-          const durationDays = (Date.parse(fact.end) - Date.parse(fact.start)) / 86400000;
-          if (durationDays < 330 || durationDays > 400) continue;
-          const previous = selected.get(fact.end);
-          if (!previous || String(fact.filed || "") > String(previous.filed || "")) selected.set(fact.end, fact);
-        }
-        const periods = [...selected.values()].sort((a, b) => String(a.end).localeCompare(String(b.end))).slice(-8);
+        const selectedTag = chooseAnnualCapexFacts(facts);
+        const periods = selectedTag?.periods ?? [];
         received += periods.length;
-        if (!periods.length) {
-          errors.push(`${company.ticker}: no comparable annual capex facts in SEC companyfacts`);
+        if (!selectedTag || !periods.length) {
+          errors.push(`${company.ticker}: no comparable annual capex facts found under supported SEC XBRL tags (${SEC_CAPEX_TAGS.join(", ")})`);
           continue;
         }
         const latestPeriodEnd = periods[periods.length - 1].end!;
@@ -186,7 +212,8 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
             accession: fact.accn ?? null,
             reported_value: fact.val,
             reported_unit: "USD",
-            methodology: "Absolute value of the annual us-gaap:PaymentsToAcquirePropertyPlantAndEquipment fact. Company-wide capex; not AI-specific.",
+            xbrl_tag: selectedTag.tag,
+            methodology: `Absolute value of the annual us-gaap:${selectedTag.tag} fact. Company-wide capex; not AI-specific.`,
           },
         }));
         for (let offset = 0; offset < observations.length; offset += 100) {
