@@ -35,7 +35,7 @@ export default async function AiEconomyPage() {
   const [{ data: etfRows }, { data: capexRows }] = await Promise.all([
     etfSeries
       ? supabase.from("ai_economy_observations")
-          .select("period_start,value,unit,source_url,source_label,metadata,observed_at")
+          .select("period_start,value,unit,source_url,source_label,metadata,observed_at", { count: "exact" })
           .eq("series_id", etfSeries.id).order("period_start", { ascending: false }).limit(25)
       : Promise.resolve({ data: [] as any[] }),
     capexSeries.length
@@ -46,6 +46,7 @@ export default async function AiEconomyPage() {
       : Promise.resolve({ data: [] as any[] }),
   ]);
   const etfData = etfRows ?? [];
+  const etfObservationCount = etfRows?.length ? etfData.length : 0;
   const latestEtf = etfData[0];
   const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
   const formatUsd = (value: number) => {
@@ -124,7 +125,7 @@ export default async function AiEconomyPage() {
             <div className="mt-5"><div className="mb-2 flex items-center justify-between"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Recent sessions</p><p className="text-[9px] text-slate-500">Newest first</p></div>
               <div className="space-y-1.5">{etfData.slice(0,7).map(row => <div key={row.period_start} className="flex items-center justify-between rounded-lg border border-white/[.04] px-3 py-2"><span className="text-[11px] text-slate-400">{row.period_start}</span><span className={"text-xs font-semibold tabular-nums " + (Number(row.value) >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(Number(row.value))}</span></div>)}</div>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[.06] pt-3 text-[9px] text-slate-500"><span>{etfData.length > 0 ? "Showing " + etfData.length + " recent observations · 744 total stored" : ""}</span><a href={latestEtf.source_url} target="_blank" rel="noreferrer" className="text-cyan-200 hover:text-cyan-100">TFTC source ↗</a></div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[.06] pt-3 text-[9px] text-slate-500"><span>{etfData.length > 0 ? "Showing " + etfData.length + " recent observations · " + etfObservationCount + " fetched" : ""}</span><a href={latestEtf.source_url} target="_blank" rel="noreferrer" className="text-cyan-200 hover:text-cyan-100">TFTC source ↗</a></div>
           </> : <p className="mt-5 rounded-xl border border-dashed border-white/10 p-5 text-xs text-slate-500">ETF flow observations will appear after successful collection.</p>}
           <p className="mt-3 text-[10px] leading-5 text-slate-500">Flow data is a secondary aggregate dataset. Positive values indicate net inflows; negative values indicate net outflows. Flows are one input to BTC analysis, not a standalone trading signal.</p>
         </div>
