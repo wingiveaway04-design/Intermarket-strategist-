@@ -240,10 +240,10 @@ function quarterlyFactsForTag(facts: SecCompanyFacts, tag: string) {
     };
     if (q1) add(q1,Math.abs(q1.val),"Q1",q1.start!,q1.end!);
     if (q2d) add(q2d,Math.abs(q2d.val),"Q2",q2d.start!,q2d.end!);
-    else if (q2y && q1 && q2y.start===q1.start && q2y.end>q1.end!) add(q2y,Math.abs(q2y.val)-Math.abs(q1.val),"Q2",new Date(Date.parse(q1.end!)+86400000).toISOString().slice(0,10),q2y.end!);
+    else if (q2y && q1 && q2y.start && q2y.end && q1.start && q1.end && q2y.start===q1.start && q2y.end>q1.end) add(q2y,Math.abs(q2y.val)-Math.abs(q1.val),"Q2",new Date(Date.parse(q1.end)+86400000).toISOString().slice(0,10),q2y.end);
     if (q3d) add(q3d,Math.abs(q3d.val),"Q3",q3d.start!,q3d.end!);
-    else if (q3y && q2y && q3y.start===q2y.start && q3y.end>q2y.end!) add(q3y,Math.abs(q3y.val)-Math.abs(q2y.val),"Q3",new Date(Date.parse(q2y.end!)+86400000).toISOString().slice(0,10),q3y.end!);
-    if (annual && q3y && annual.start===q3y.start && annual.end>q3y.end!) add(annual,Math.abs(annual.val)-Math.abs(q3y.val),"Q4",new Date(Date.parse(q3y.end!)+86400000).toISOString().slice(0,10),annual.end!);
+    else if (q3y && q2y && q3y.start && q3y.end && q2y.start && q2y.end && q3y.start===q2y.start && q3y.end>q2y.end) add(q3y,Math.abs(q3y.val)-Math.abs(q2y.val),"Q3",new Date(Date.parse(q2y.end)+86400000).toISOString().slice(0,10),q3y.end);
+    if (annual && q3y && annual.start && annual.end && q3y.start && q3y.end && annual.start===q3y.start && annual.end>q3y.end) add(annual,Math.abs(annual.val)-Math.abs(q3y.val),"Q4",new Date(Date.parse(q3y.end)+86400000).toISOString().slice(0,10),annual.end);
   }
   return result.sort((a,b)=>a.end.localeCompare(b.end));
 }
