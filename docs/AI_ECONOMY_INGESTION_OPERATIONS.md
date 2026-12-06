@@ -2,10 +2,13 @@
 
 ## Scope
 
-The daily ingestion endpoint collects two datasets:
+Daily ingestion collects the following datasets:
 
-1. **Company-wide capital expenditure** from the SEC CompanyFacts API for Microsoft, Alphabet, Amazon, Meta, and NVIDIA. It uses the annual US-GAAP `PaymentsToAcquirePropertyPlantAndEquipment` fact from 10-K filings. This is a company-wide infrastructure-investment proxy, **not an AI-only capex measure**. Any AI-specific spending must be separately attributed from management disclosures and reviewed by an analyst.
-2. **U.S. spot Bitcoin ETF aggregate net flows** from Farside Investors. This is a secondary aggregated dataset, denominated in USD millions, and should be checked against issuer disclosures before drawing material conclusions.
+1. **Annual company-wide capital expenditure** from SEC CompanyFacts for Microsoft, Alphabet, Amazon, Meta, and NVIDIA, using the best available standard US-GAAP capex tag. This is a company-wide infrastructure-investment proxy, **not an AI-only capex measure**.
+2. **Quarterly company-wide capital expenditure** from SEC CompanyFacts for the same issuers. Q1 is taken from the reported quarter duration where available. Q2 and Q3 are taken from direct quarter-duration facts when available, otherwise derived by subtracting the prior cumulative year-to-date fact. Q4 is derived by subtracting Q3 year-to-date from the annual 10-K amount. Fiscal period dates, XBRL tag, filing date, and accession are retained. Negative derived values and invalid periods are rejected.
+3. **U.S. spot Bitcoin ETF aggregate net flows** from The Commoner Bitcoin ETF Tracker by TFTC. This is a secondary aggregated dataset denominated in USD and may be revised; source attribution and underlying-source notes are retained.
+
+Official issuer earnings releases and management capex guidance are the next planned data layer. They must be stored as separately typed disclosures, not silently merged into reported cash-capex observations. AI-specific spending must likewise remain separate from company-wide capex and require analyst review.
 
 The collectors upsert observations by series, source, period, and source URL. Re-running a collector is therefore idempotent for the same source-period combination.
 
@@ -48,7 +51,9 @@ Ingestion only updates source and observation tables. It does not generate or pu
 
 ## Initial limitations
 
-- SEC capex series represent company-wide property, plant, and equipment purchases; they do not isolate AI infrastructure spending.
-- Farside ETF flow data is a secondary source and may be revised. The original source URL, collection timestamp, and per-fund values are retained in observation metadata.
+- SEC annual and quarterly capex series represent company-wide property, plant, and equipment purchases; they do not isolate AI infrastructure spending.
+- Quarterly values can be calculated from cumulative SEC cash-flow facts. Metadata identifies the source method and fiscal quarter; analysts should inspect the original filing before relying on a material discrepancy.
+- Management guidance and AI-specific investment commentary are not yet ingested as structured series. They remain a separate implementation step.
+- TFTC ETF flow data is a secondary source and may be revised. The original source URL, collection timestamp, attribution, and per-fund values are retained in observation metadata.
 - The collectors do not place trades, generate trading signals, or modify any existing AIS market data.
-- Validate source terms, rate limits, parser behavior, and sample observations before production activation.
+- Validate source terms, rate limits, parser behavior, fiscal-period calculations, and sample observations before production activation.
