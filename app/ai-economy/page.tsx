@@ -62,6 +62,11 @@ export default async function AiEconomyPage() {
     if (!capexByTicker.has(ticker)) capexByTicker.set(ticker, row);
   }
   const currentCapexCount = Array.from(capexByTicker.values()).filter(row => String(row.period_end ?? "") >= "2024-01-01").length;
+  const fiveSessionFlows = flowTotal(etfData.slice(0, 5));
+  const twentySessionFlows = flowTotal(etfData.slice(0, 20));
+  const capexCoverageLabel = capexByTicker.size
+    ? currentCapexCount + " of " + capexByTicker.size + " tracked companies have FY2024+ annual observations"
+    : "Annual company capex observations are not yet available";
   const biasTone: Record<string, string> = {
     bullish: "border-emerald-300/20 bg-emerald-300/[.07] text-emerald-200",
     bearish: "border-rose-300/20 bg-rose-300/[.07] text-rose-200",
@@ -108,6 +113,50 @@ export default async function AiEconomyPage() {
               </div>) : <p className="text-[11px] text-slate-500">No analyst impact assessment published yet.</p>}
             </div>
           </article>)}
+        </div>
+      </section>
+
+      <section className="mt-8 rounded-2xl border border-cyan-200/[.14] bg-[linear-gradient(145deg,#10243a,#0b1929)] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[.17em] text-cyan-200/70">Cross-asset transmission engine · v1</p>
+            <h2 className="mt-1 text-xl font-semibold">Evidence monitor</h2>
+            <p className="mt-2 max-w-3xl text-xs leading-6 text-slate-400">A transparent evidence layer connecting the available AI-economy datasets to Gold, Nasdaq, Bitcoin and the U.S. dollar. It reports observed inputs and missing confirmation; it does not generate buy or sell signals.</p>
+          </div>
+          <span className="rounded-full border border-amber-200/20 bg-amber-200/[.06] px-3 py-1.5 text-[9px] font-bold uppercase tracking-wide text-amber-100">Evidence only · not a trade signal</span>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
+            <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">XAUUSD · GOLD</p>
+            <p className="mt-3 text-sm font-semibold text-slate-100">Macro confirmation missing</p>
+            <p className="mt-2 text-[11px] leading-5 text-slate-400">AI infrastructure can raise electricity and commodity demand, but this dataset does not yet measure the effect on gold.</p>
+            <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">Needed: real yields, inflation expectations, central-bank gold demand and energy prices.</p>
+          </article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
+            <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">NAS100 · NASDAQ</p>
+            <p className="mt-3 text-sm font-semibold text-slate-100">Corporate investment evidence available</p>
+            <p className="mt-2 text-[11px] leading-5 text-slate-400">${currentCapexCount} of ${capexByTicker.size} tracked companies have FY2024+ annual capex observations. Latest disclosed company-wide capex is an investment proxy, not AI-only spending.</p>
+            <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">Needed: semiconductor sales, earnings revisions, guidance and real yields before assessing equity-market transmission.</p>
+          </article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
+            <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">BTCUSD · BITCOIN</p>
+            <p className="mt-3 text-sm font-semibold text-slate-100">ETF flow pressure observable</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">5 sessions</p><p className="mt-1 text-xs font-semibold ${fiveSessionFlows >= 0 ? "text-emerald-200" : "text-rose-200"}">{formatUsd(fiveSessionFlows)}</p></div>
+              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">20 sessions</p><p className="mt-1 text-xs font-semibold ${twentySessionFlows >= 0 ? "text-emerald-200" : "text-rose-200"}">{formatUsd(twentySessionFlows)}</p></div>
+            </div>
+            <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">ETF flows are one institutional-demand input. Needed: real yields, global liquidity and price/volume confirmation.</p>
+          </article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
+            <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">DXY · U.S. DOLLAR</p>
+            <p className="mt-3 text-sm font-semibold text-slate-100">Macro confirmation missing</p>
+            <p className="mt-2 text-[11px] leading-5 text-slate-400">AI investment may affect relative growth and capital flows, but current AIS observations do not establish a dollar direction.</p>
+            <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">Needed: U.S. versus peer growth, rate differentials, Treasury yields and risk sentiment.</p>
+          </article>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[.06] bg-black/10 px-3 py-3 text-[10px] text-slate-400">
+          <span>Current evidence: {etfData.length ? "ETF flow history loaded" : "ETF flow history unavailable"} · {capexCoverageLabel}</span>
+          <span>Analyst review required before any market-impact assessment is published.</span>
         </div>
       </section>
 
