@@ -834,23 +834,23 @@ type FredSeriesDefinition = {
 };
 
 const FRED_MACRO_SERIES: FredSeriesDefinition[] = [
-  { fredId:"DGS10", seriesKey:"us_treasury_10y_yield_pct", label:"U.S. Treasury 10-year constant maturity yield", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Daily 10-year U.S. Treasury constant-maturity nominal market yield." },
-  { fredId:"DGS2", seriesKey:"us_treasury_2y_yield_pct", label:"U.S. Treasury 2-year constant maturity yield", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Daily 2-year U.S. Treasury constant-maturity market yield." },
-  { fredId:"DFII10", seriesKey:"us_treasury_10y_real_yield_pct", label:"U.S. Treasury 10-year inflation-indexed real yield", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Daily 10-year Treasury Inflation-Protected Securities (TIPS) constant-maturity real yield." },
-  { fredId:"T10YIE", seriesKey:"us_10y_breakeven_inflation_pct", label:"U.S. 10-year breakeven inflation rate", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Daily 10-year breakeven inflation rate; a market-based inflation-compensation measure, not a pure inflation forecast." },
-  { fredId:"DTWEXBGS", seriesKey:"us_nominal_broad_dollar_index", label:"Nominal broad U.S. dollar index", unit:"index", frequency:"daily", startDate:"2010-01-01", description:"Federal Reserve nominal broad trade-weighted U.S. dollar index. This is a broad-dollar proxy, not the ICE U.S. Dollar Index (DXY)." },
-  { fredId:"WALCL", seriesKey:"federal_reserve_total_assets_usd_millions", label:"Federal Reserve total assets", unit:"USD millions", frequency:"weekly", startDate:"2010-01-01", description:"Federal Reserve total assets in millions of U.S. dollars; a domestic balance-sheet/liquidity context indicator, not a complete global-liquidity measure." },
-  { fredId:"DFEDTARU", seriesKey:"us_fed_target_upper_pct", label:"Federal Reserve target rate — upper bound", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Upper bound of the Federal Reserve federal funds target range." },
-  { fredId:"DFEDTARL", seriesKey:"us_fed_target_lower_pct", label:"Federal Reserve target rate — lower bound", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Lower bound of the Federal Reserve federal funds target range." },
-  { fredId:"DFF", seriesKey:"us_effective_fed_funds_rate_pct", label:"Effective federal funds rate", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Effective federal funds rate, the realised overnight rate in the federal funds market." },
-  { fredId:"CPIAUCSL", seriesKey:"us_cpi_all_items_index", label:"U.S. CPI — all items", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Consumer Price Index for All Urban Consumers, all items, seasonally adjusted." },
-  { fredId:"CPILFESL", seriesKey:"us_core_cpi_index", label:"U.S. CPI — all items less food and energy", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Core Consumer Price Index for All Urban Consumers, seasonally adjusted." },
-  { fredId:"PCEPI", seriesKey:"us_pce_price_index", label:"U.S. PCE price index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Personal Consumption Expenditures price index, seasonally adjusted." },
-  { fredId:"PCEPILFE", seriesKey:"us_core_pce_price_index", label:"U.S. core PCE price index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Personal Consumption Expenditures price index excluding food and energy, seasonally adjusted." },
-  { fredId:"UNRATE", seriesKey:"us_unemployment_rate_pct", label:"U.S. unemployment rate", unit:"percent", frequency:"monthly", startDate:"2010-01-01", description:"Civilian unemployment rate, seasonally adjusted." },
-  { fredId:"PAYEMS", seriesKey:"us_nonfarm_payrolls_thousands", label:"U.S. total nonfarm payroll employment", unit:"thousands", frequency:"monthly", startDate:"2010-01-01", description:"Total nonfarm payroll employment, seasonally adjusted, thousands of persons." },
-  { fredId:"INDPRO", seriesKey:"us_industrial_production_index", label:"U.S. industrial production index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Industrial production total index, seasonally adjusted." },
-  { fredId:"RSAFS", seriesKey:"us_retail_sales_index", label:"U.S. advance retail sales", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Advance retail and food services sales, seasonally adjusted." },
+  { fredId:"DGS10", seriesKey:"us_treasury_10y_yield_pct", label:"U.S. Treasury 10-year constant maturity yield", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Daily 10-year U.S. Treasury constant-maturity nominal market yield." },
+  { fredId:"DGS2", seriesKey:"us_treasury_2y_yield_pct", label:"U.S. Treasury 2-year constant maturity yield", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Daily 2-year U.S. Treasury constant-maturity market yield." },
+  { fredId:"DFII10", seriesKey:"us_treasury_10y_real_yield_pct", label:"U.S. Treasury 10-year inflation-indexed real yield", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Daily 10-year Treasury Inflation-Protected Securities (TIPS) constant-maturity real yield." },
+  { fredId:"T10YIE", seriesKey:"us_10y_breakeven_inflation_pct", label:"U.S. 10-year breakeven inflation rate", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Daily 10-year breakeven inflation rate; a market-based inflation-compensation measure, not a pure inflation forecast." },
+  { fredId:"DTWEXBGS", seriesKey:"us_nominal_broad_dollar_index", label:"Nominal broad U.S. dollar index", unit:"index", frequency:"daily", startDate:"2021-01-01", description:"Federal Reserve nominal broad trade-weighted U.S. dollar index. This is a broad-dollar proxy, not the ICE U.S. Dollar Index (DXY)." },
+  { fredId:"WALCL", seriesKey:"federal_reserve_total_assets_usd_millions", label:"Federal Reserve total assets", unit:"USD millions", frequency:"weekly", startDate:"2021-01-01", description:"Federal Reserve total assets in millions of U.S. dollars; a domestic balance-sheet/liquidity context indicator, not a complete global-liquidity measure." },
+  { fredId:"DFEDTARU", seriesKey:"us_fed_target_upper_pct", label:"Federal Reserve target rate — upper bound", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Upper bound of the Federal Reserve federal funds target range." },
+  { fredId:"DFEDTARL", seriesKey:"us_fed_target_lower_pct", label:"Federal Reserve target rate — lower bound", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Lower bound of the Federal Reserve federal funds target range." },
+  { fredId:"DFF", seriesKey:"us_effective_fed_funds_rate_pct", label:"Effective federal funds rate", unit:"percent", frequency:"daily", startDate:"2021-01-01", description:"Effective federal funds rate, the realised overnight rate in the federal funds market." },
+  { fredId:"CPIAUCSL", seriesKey:"us_cpi_all_items_index", label:"U.S. CPI — all items", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Consumer Price Index for All Urban Consumers, all items, seasonally adjusted." },
+  { fredId:"CPILFESL", seriesKey:"us_core_cpi_index", label:"U.S. CPI — all items less food and energy", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Core Consumer Price Index for All Urban Consumers, seasonally adjusted." },
+  { fredId:"PCEPI", seriesKey:"us_pce_price_index", label:"U.S. PCE price index", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Personal Consumption Expenditures price index, seasonally adjusted." },
+  { fredId:"PCEPILFE", seriesKey:"us_core_pce_price_index", label:"U.S. core PCE price index", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Personal Consumption Expenditures price index excluding food and energy, seasonally adjusted." },
+  { fredId:"UNRATE", seriesKey:"us_unemployment_rate_pct", label:"U.S. unemployment rate", unit:"percent", frequency:"monthly", startDate:"2021-01-01", description:"Civilian unemployment rate, seasonally adjusted." },
+  { fredId:"PAYEMS", seriesKey:"us_nonfarm_payrolls_thousands", label:"U.S. total nonfarm payroll employment", unit:"thousands", frequency:"monthly", startDate:"2021-01-01", description:"Total nonfarm payroll employment, seasonally adjusted, thousands of persons." },
+  { fredId:"INDPRO", seriesKey:"us_industrial_production_index", label:"U.S. industrial production index", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Industrial production total index, seasonally adjusted." },
+  { fredId:"RSAFS", seriesKey:"us_retail_sales_index", label:"U.S. advance retail sales", unit:"index", frequency:"monthly", startDate:"2021-01-01", description:"Advance retail and food services sales, seasonally adjusted." },
   { fredId:"USREC", seriesKey:"us_recession_indicator", label:"U.S. recession indicator (NBER)", unit:"binary", frequency:"monthly", startDate:"1967-01-01", description:"FRED recession indicator based on NBER business-cycle dates; 1 denotes a recession month, 0 denotes no recession." },
 ];
 
@@ -911,11 +911,11 @@ async function ingestFredMacroFoundation(supabase: ReturnType<typeof createAdmin
             methodology: definition.description, observation_status: "reported",
           },
         }));
-        for (let offset = 0; offset < rows.length; offset += 100) {
+        for (let offset = 0; offset < rows.length; offset += 250) {
           const { error } = await supabase.from("ai_economy_observations")
-            .upsert(rows.slice(offset, offset + 100), { onConflict: "series_id,source_id,period_start,source_url" });
+            .upsert(rows.slice(offset, offset + 250), { onConflict: "series_id,source_id,period_start,source_url" });
           if (error) throw new Error("Could not store " + definition.fredId + ": " + error.message);
-          written += Math.min(100, rows.length - offset);
+          written += Math.min(250, rows.length - offset);
         }
       } catch (error) {
         errors.push(definition.fredId + ": " + (error instanceof Error ? error.message : "unknown FRED ingestion error"));
