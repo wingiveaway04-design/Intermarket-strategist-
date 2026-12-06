@@ -147,6 +147,65 @@ async function upsertSeries(
   return data.id as string;
 }
 
+
+type SecSubmissionRecent = { form?: string[]; filingDate?: string[]; reportDate?: string[]; accessionNumber?: string[]; primaryDocument?: string[] };
+type SecSubmissions = { filings?: { recent?: SecSubmissionRecent } };
+
+function extractIssuerNarrativeCapex(ticker: string, html: string) {
+  const text = htmlCellText(html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ").replace(/<\/(p|div|tr|td|th|li|h[1-6])>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/&#x([0-9a-f]+);/gi,(_,hex:string)=>String.fromCodePoint(parseInt(hex,16))).replace(/&#(\d+);/g,(_,code:string)=>String.fromCodePoint(Number(code))).replace(/\s+/g," "));
+  if(ticker==="AMZN"){
+    const m=[...text.matchAll(/Cash\s+capital\s+expenditures\s+were\s+\$\s*([\d,.]+)\s+billion\s*,?\s+and\s+\$\s*([\d,.]+)\s+billion\s+in\s+(20\d{2})\s+and\s+(20\d{2})/gi)];
+    if(m.length!==1)return [];
+    return [{fiscalYear:Number(m[0][3]),valueUsd:Number(m[0][1].replace(/,/g,""))*1000000000},{fiscalYear:Number(m[0][4]),valueUsd:Number(m[0][2].replace(/,/g,""))*1000000000}];
+  }
+  if(ticker==="NVDA"){
+    const m=[...text.matchAll(/During\s+fiscal\s+year\s+(20\d{2})\s+and\s+fiscal\s+year\s+(20\d{2})\s*,?\s+we\s+spent\s+\$\s*([\d,.]+)\s+billion\s+and\s+\$\s*([\d,.]+)\s*billion\s+on\s+capital\s+expenditures/gi)];
+    if(m.length!==1)return [];
+    return [{fiscalYear:Number(m[0][1]),valueUsd:Number(m[0][3].replace(/,/g,""))*1000000000},{fiscalYear:Number(m[0][2]),valueUsd:Number(m[0][4].replace(/,/g,""))*1000000000}];
+  }
+  return [];
+}
+
+async function ingestIssuerFilingCapex(supabase: ReturnType<typeof createAdminClient>, source: {id:string;name:string}, company: {ticker:string;name:string;cik:string}) {
+  if(company.ticker!=="AMZN" && company.ticker!=="NVDA") return {received:0,written:0,error:null as string|null};
+  const submissionsUrl="https://data.sec.gov/submissions/CIK"+company.cik+".json";
+  const sr=await fetch(submissionsUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},cache:"no-store",signal:AbortSignal.timeout(20000)});
+  if(!sr.ok)throw new Error("SEC submissions returned HTTP "+sr.status);
+  const submissions=await sr.json() as SecSubmissions;
+  const recent=submissions.filings?.recent;
+  if(!recent)throw new Error("SEC submissions response did not contain recent filing history.");
+  const filingRows=(recent.form??[]).map((form,index)=>({form,filingDate:recent.filingDate?.[index]??"",reportDate:recent.reportDate?.[index]??"",accession:recent.accessionNumber?.[index]??"",primaryDocument:recent.primaryDocument?.[index]??""}))
+    .filter(row=>row.form==="10-K" && /^\d{4}-\d{2}-\d{2}$/.test(row.reportDate) && /^\d{10}-\d{2}-\d{6}$/.test(row.accession) && Boolean(row.primaryDocument))
+    .sort((a,b)=>b.filingDate.localeCompare(a.filingDate));
+  const latest=filingRows[0];
+  if(!latest)throw new Error("No recent 10-K filing with a valid reporting period was found.");
+  const filingUrl="https://www.sec.gov/Archives/edgar/data/"+String(Number(company.cik))+"/"+latest.accession.replace(/-/g,"")+"/"+latest.primaryDocument;
+  const fr=await fetch(filingUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"text/html,application/xhtml+xml"},cache:"no-store",signal:AbortSignal.timeout(25000)});
+  if(!fr.ok)throw new Error("SEC original 10-K returned HTTP "+fr.status);
+  const extracted=extractIssuerNarrativeCapex(company.ticker,await fr.text());
+  if(!extracted.length)return {received:0,written:0,error:"Latest 10-K did not contain one unambiguous supported capex disclosure pattern; no narrative value was stored."};
+  const periods=new Map<number,{reportDate:string;priorReportDate:string|null}>();
+  for(let i=0;i<filingRows.length;i++){
+    const row=filingRows[i], year=Number(row.reportDate.slice(0,4));
+    if(!periods.has(year))periods.set(year,{reportDate:row.reportDate,priorReportDate:filingRows[i+1]?.reportDate??null});
+  }
+  const validated=extracted.flatMap(item=>{
+    const p=periods.get(item.fiscalYear); if(!p)return [];
+    const start=p.priorReportDate?new Date(Date.parse(p.priorReportDate+"T00:00:00Z")+86400000).toISOString().slice(0,10):item.fiscalYear+"-01-01";
+    return p.reportDate>start?[{fiscalYear:item.fiscalYear,valueUsd:item.valueUsd,periodStart:start,periodEnd:p.reportDate}]:[];
+  });
+  if(!validated.length)return {received:extracted.length,written:0,error:"Capex values were found, but matching fiscal-period dates could not be validated from SEC filing history."};
+  const seriesId=await upsertSeries(supabase,{series_key:"company_capex_"+company.ticker.toLowerCase()+"_usd",label:"Annual capital expenditures — "+company.name+" ("+company.ticker+")",category:"ai_capex",unit:"USD",frequency:"annual",description:"Company-wide capital expenditures disclosed in the issuer's 10-K narrative. This is an infrastructure investment proxy, not an AI-only capex figure.",source_id:source.id});
+  let written=0;
+  for(const item of validated){
+    const observation={series_id:seriesId,source_id:source.id,period_start:item.periodStart,period_end:item.periodEnd,observed_at:new Date().toISOString(),value:item.valueUsd,unit:"USD",source_url:filingUrl,source_label:"SEC Form 10-K — "+company.name+" ("+company.ticker+")",metadata:{company:company.name,ticker:company.ticker,form:"10-K",fiscal_period:"FY",fiscal_year:item.fiscalYear,filing_date:latest.filingDate,report_date:item.periodEnd,accession:latest.accession,reported_value_usd:item.valueUsd,reported_unit:"USD",source_method:"issuer_10k_narrative",methodology:"Issuer-specific exact-phrase extraction from the latest SEC 10-K. Converted from explicitly stated USD billions. Company-wide capex; not AI-specific.",extraction_status:"pattern_validated",filing_url:filingUrl}};
+    const {error}=await supabase.from("ai_economy_observations").upsert(observation,{onConflict:"series_id,source_id,period_start,source_url"});
+    if(error)throw new Error("Could not store filing-level capex for "+company.ticker+": "+error.message);
+    written++;
+  }
+  return {received:extracted.length,written,error:null as string|null};
+}
+
 async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
   const source = await getActiveSource(supabase, "sec-edgar");
   const runId = await startRun(supabase, source.id, "sec-company-capex");
@@ -171,13 +230,21 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         const periods = selectedTag?.periods ?? [];
         received += periods.length;
         if (!selectedTag || !periods.length) {
-          errors.push(`${company.ticker}: no comparable annual capex facts found under supported SEC XBRL tags (${SEC_CAPEX_TAGS.join(", ")})`);
+          const fallback = await ingestIssuerFilingCapex(supabase, source, company);
+          received += fallback.received;
+          written += fallback.written;
+          if (fallback.error) errors.push(`${company.ticker}: ${fallback.error}`);
+          else if (!fallback.written) errors.push(`${company.ticker}: no comparable annual capex facts or filing-level observations were available.`);
           continue;
         }
         const latestPeriodEnd = periods[periods.length - 1].end!;
         const freshnessCutoff = `${new Date().getUTCFullYear() - 2}-01-01`;
         if (latestPeriodEnd < freshnessCutoff) {
-          errors.push(`${company.ticker}: latest annual capex fact ends ${latestPeriodEnd}; current coverage is unavailable under the selected SEC tag. Historical observations were retained.`);
+          const fallback = await ingestIssuerFilingCapex(supabase, source, company);
+          received += fallback.received;
+          written += fallback.written;
+          if (fallback.error) errors.push(`${company.ticker}: latest standard XBRL fact ends ${latestPeriodEnd}; filing fallback: ${fallback.error}`);
+          else if (!fallback.written) errors.push(`${company.ticker}: latest standard XBRL fact ends ${latestPeriodEnd}; filing fallback produced no observations.`);
           continue;
         }
 
