@@ -24,14 +24,14 @@ export default async function AiEconomyPage() {
   const [{ data: briefs }, { data: impacts }, { data: series }, { data: runs }] = await Promise.all([
     supabase.from("ai_economy_briefs").select("id,slug,title,summary,published_at,created_at").eq("status", "published").order("published_at", { ascending: false }).limit(4),
     supabase.from("ai_economy_market_impacts").select("id,asset,bias,confidence,horizon,rationale,brief_id,scenario_id").order("created_at", { ascending: false }).limit(12),
-    supabase.from("ai_economy_series").select("id,label,category,unit,updated_at").eq("is_active", true).order("label").limit(8),
+    supabase.from("ai_economy_series").select("id,series_key,label,category,unit,frequency,updated_at").eq("is_active", true).order("label"),
     supabase.from("ai_economy_ingestion_runs").select("status,finished_at,started_at").order("started_at", { ascending: false }).limit(1),
   ]);
 
   const latestRun = runs?.[0];
   const latestBrief = briefs?.[0];
   const etfSeries = series?.find(item => item.id && item.label.toLowerCase().includes("bitcoin etf aggregate net flows"));
-  const capexSeries = series?.filter(item => item.category === "ai_capex") ?? [];
+  const capexSeries = series?.filter(item => item.category === "ai_capex" && item.frequency === "annual") ?? [];
   const [{ data: etfRows, count: etfTotalCount }, { data: capexRows }] = await Promise.all([
     etfSeries
       ? supabase.from("ai_economy_observations")
@@ -132,7 +132,7 @@ export default async function AiEconomyPage() {
         </div>
         <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
           <p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Corporate investment monitor</p><h2 className="mt-1 text-lg font-semibold">Hyperscaler & semiconductor capex</h2>
-          <p className="mt-1 text-[11px] text-slate-500">Latest annual company-wide capital expenditure disclosures</p>
+          <p className="mt-1 text-[11px] text-slate-500">Latest annual company-wide capital expenditure disclosures · annual series only</p>
           <div className="mt-4 rounded-xl border border-white/[.06] bg-black/10 px-3 py-2 text-[10px] text-slate-400">Coverage check: {currentCapexCount} of {capexByTicker.size} tracked companies have FY2024 or newer observations.</div>
           <div className="mt-3 space-y-2">
             {Array.from(capexByTicker.entries()).map(([ticker, row]) => {
