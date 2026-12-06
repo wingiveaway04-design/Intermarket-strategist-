@@ -248,6 +248,118 @@ function quarterlyFactsForTag(facts: SecCompanyFacts, tag: string) {
   return result.sort((a,b)=>a.end.localeCompare(b.end));
 }
 
+
+const SEC_OPERATING_METRICS = [
+  {
+    key: "revenue",
+    label: "Revenue",
+    category: "company_fundamentals",
+    tags: ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
+    description: "Reported total company revenue from SEC CompanyFacts. This is a company-wide operating metric, not AI-specific revenue.",
+  },
+  {
+    key: "rd_expense",
+    label: "Research and development expense",
+    category: "company_fundamentals",
+    tags: ["ResearchAndDevelopmentExpense"],
+    description: "Reported company-wide research and development expense from SEC CompanyFacts. This is not a direct measure of AI-only research spending.",
+  },
+] as const;
+
+async function ingestSecOperatingMetrics(
+  supabase: ReturnType<typeof createAdminClient>,
+  source: {id:string;name:string},
+  company: {ticker:string;name:string;cik:string},
+  facts: SecCompanyFacts,
+) {
+  let received = 0;
+  let written = 0;
+  const errors: string[] = [];
+  const sourceUrl = "https://data.sec.gov/api/xbrl/companyfacts/CIK" + company.cik + ".json";
+
+  for (const metric of SEC_OPERATING_METRICS) {
+    try {
+      const candidates = metric.tags.map((tag,priority) => ({
+        tag,
+        priority,
+        annual: annualFactsForTag(facts,tag),
+        quarterly: quarterlyFactsForTag(facts,tag),
+      })).filter(candidate => candidate.annual.length || candidate.quarterly.length);
+      candidates.sort((a,b) => {
+        const latestA = [a.annual[a.annual.length-1]?.end ?? "",a.quarterly[a.quarterly.length-1]?.end ?? ""].sort().at(-1) ?? "";
+        const latestB = [b.annual[b.annual.length-1]?.end ?? "",b.quarterly[b.quarterly.length-1]?.end ?? ""].sort().at(-1) ?? "";
+        return latestB.localeCompare(latestA) || a.priority-b.priority;
+      });
+      const selected = candidates[0];
+      if (!selected) {
+        errors.push(company.ticker + " " + metric.key + ": no supported SEC CompanyFacts observations were available.");
+        continue;
+      }
+
+      const annual = selected.annual;
+      const quarterly = selected.quarterly;
+      received += annual.length + quarterly.length;
+
+      if (annual.length) {
+        const seriesId = await upsertSeries(supabase,{
+          series_key:"company_" + metric.key + "_annual_" + company.ticker.toLowerCase() + "_usd",
+          label:"Annual " + metric.label.toLowerCase() + " — " + company.name + " (" + company.ticker + ")",
+          category:metric.category,unit:"USD",frequency:"annual",
+          description:metric.description,
+          source_id:source.id,
+        });
+        const rows = annual.map(fact => ({
+          series_id:seriesId,source_id:source.id,period_start:fact.start!,period_end:fact.end!,
+          observed_at:new Date().toISOString(),value:Math.abs(fact.val),unit:"USD",
+          source_url:sourceUrl,source_label:"SEC CompanyFacts — " + company.name + " (" + company.ticker + ")",
+          metadata:{
+            company:company.name,ticker:company.ticker,form:fact.form,fiscal_period:fact.fp,
+            fiscal_year:fact.fy ?? Number(fact.end!.slice(0,4)),filed:fact.filed ?? null,
+            accession:fact.accn ?? null,xbrl_tag:selected.tag,source_method:"sec_companyfacts_annual",
+            methodology:metric.description,
+          },
+        }));
+        for(let offset=0;offset<rows.length;offset+=100){
+          const batch=rows.slice(offset,offset+100);
+          const {error}=await supabase.from("ai_economy_observations").upsert(batch,{onConflict:"series_id,source_id,period_start,source_url"});
+          if(error)throw new Error(error.message);
+          written+=batch.length;
+        }
+      }
+
+      if (quarterly.length) {
+        const seriesId = await upsertSeries(supabase,{
+          series_key:"company_" + metric.key + "_quarterly_" + company.ticker.toLowerCase() + "_usd",
+          label:"Quarterly " + metric.label.toLowerCase() + " — " + company.name + " (" + company.ticker + ")",
+          category:metric.category,unit:"USD",frequency:"quarterly",
+          description:metric.description,
+          source_id:source.id,
+        });
+        const rows = quarterly.map(item => ({
+          series_id:seriesId,source_id:source.id,period_start:item.start,period_end:item.end,
+          observed_at:new Date().toISOString(),value:item.value,unit:"USD",
+          source_url:sourceUrl,source_label:"SEC CompanyFacts — " + company.name + " (" + company.ticker + ")",
+          metadata:{
+            company:company.name,ticker:company.ticker,fiscal_year:item.fy,fiscal_quarter:item.quarter,
+            form:item.quarter==="Q4"?"10-K":"10-Q",filed:item.filed ?? null,
+            accession:item.accession ?? null,xbrl_tag:selected.tag,source_method:"sec_companyfacts_quarterly",
+            methodology:"Reported quarterly duration fact or quarter value derived from cumulative year-to-date facts. " + metric.description,
+          },
+        }));
+        for(let offset=0;offset<rows.length;offset+=100){
+          const batch=rows.slice(offset,offset+100);
+          const {error}=await supabase.from("ai_economy_observations").upsert(batch,{onConflict:"series_id,source_id,period_start,source_url"});
+          if(error)throw new Error(error.message);
+          written+=batch.length;
+        }
+      }
+    } catch(error) {
+      errors.push(company.ticker + " " + metric.key + ": " + (error instanceof Error?error.message:"unknown SEC metric error"));
+    }
+  }
+  return {received,written,errors};
+}
+
 async function ingestSecQuarterlyCapex(supabase: ReturnType<typeof createAdminClient>, source: {id:string;name:string}, company: {ticker:string;name:string;cik:string}, facts: SecCompanyFacts) {
   const candidates = SEC_CAPEX_TAGS.map((tag,priority)=>({tag,priority,periods:quarterlyFactsForTag(facts,tag)})).filter(x=>x.periods.length);
   candidates.sort((a,b)=>b.periods[b.periods.length-1].end.localeCompare(a.periods[a.periods.length-1].end)||a.priority-b.priority);
@@ -428,6 +540,10 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         const facts = await response.json() as SecCompanyFacts;
         const quarterly = await ingestSecQuarterlyCapex(supabase, source, company, facts);
         const supplementalQuarterly = await ingestNvdaSupplementalQuarterlyCapex(supabase, source, company, facts);
+        const operatingMetrics = await ingestSecOperatingMetrics(supabase, source, company, facts);
+        received += operatingMetrics.received;
+        written += operatingMetrics.written;
+        errors.push(...operatingMetrics.errors);
         received += supplementalQuarterly.received;
         written += supplementalQuarterly.written;
         if (supplementalQuarterly.error) errors.push(`${company.ticker}: ${supplementalQuarterly.error}`);
