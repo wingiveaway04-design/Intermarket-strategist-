@@ -110,7 +110,6 @@ export default function MacroIntelligenceSuite({ datasets }: Props) {
     { name:"Industrial production", value:yoy(industrial), suffix:"%", direction:"higher", detail:"Year-over-year production index" },
     { name:"Retail sales", value:yoy(retail), suffix:"%", direction:"higher", detail:"Year-over-year nominal retail sales index" },
   ];
-  const available = economicMetrics.filter(m => m.value !== null);
   const inflationMetrics = economicMetrics.slice(0,4).filter(m=>m.value!==null);
   const inflationScore = inflationMetrics.length ? inflationMetrics.filter(m=>m.value!>2.5).length : null;
   const inflationState = inflationScore === null ? "Insufficient data" : inflationScore >= 3 ? "Inflation pressure elevated" : inflationScore >= 1 ? "Inflation above target range" : "Inflation relatively contained";
