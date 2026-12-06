@@ -148,6 +148,12 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
           errors.push(`${company.ticker}: no comparable annual capex facts in SEC companyfacts`);
           continue;
         }
+        const latestPeriodEnd = periods[periods.length - 1].end!;
+        const freshnessCutoff = `${new Date().getUTCFullYear() - 2}-01-01`;
+        if (latestPeriodEnd < freshnessCutoff) {
+          errors.push(`${company.ticker}: latest annual capex fact ends ${latestPeriodEnd}; current coverage is unavailable under the selected SEC tag. Historical observations were retained.`);
+          continue;
+        }
 
         const seriesId = await upsertSeries(supabase, {
           series_key: `company_capex_${company.ticker.toLowerCase()}_usd`,
@@ -174,7 +180,8 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
             ticker: company.ticker,
             form: fact.form,
             fiscal_period: fact.fp,
-            fiscal_year: fact.fy ?? null,
+            fiscal_year: Number(fact.end!.slice(0, 4)),
+            reported_fiscal_year: fact.fy ?? null,
             filed: fact.filed ?? null,
             accession: fact.accn ?? null,
             reported_value: fact.val,
