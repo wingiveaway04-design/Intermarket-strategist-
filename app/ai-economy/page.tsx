@@ -135,15 +135,15 @@ export default async function AiEconomyPage() {
           <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
             <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">NAS100 · NASDAQ</p>
             <p className="mt-3 text-sm font-semibold text-slate-100">Corporate investment evidence available</p>
-            <p className="mt-2 text-[11px] leading-5 text-slate-400">${currentCapexCount} of ${capexByTicker.size} tracked companies have FY2024+ annual capex observations. Latest disclosed company-wide capex is an investment proxy, not AI-only spending.</p>
+            <p className="mt-2 text-[11px] leading-5 text-slate-400">{currentCapexCount} of {capexByTicker.size} tracked companies have FY2024+ annual capex observations. Latest disclosed company-wide capex is an investment proxy, not AI-only spending.</p>
             <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">Needed: semiconductor sales, earnings revisions, guidance and real yields before assessing equity-market transmission.</p>
           </article>
           <article className="rounded-xl border border-white/[.07] bg-black/15 p-4">
             <p className="text-[10px] font-bold tracking-[.14em] text-cyan-200">BTCUSD · BITCOIN</p>
             <p className="mt-3 text-sm font-semibold text-slate-100">ETF flow pressure observable</p>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">5 sessions</p><p className="mt-1 text-xs font-semibold ${fiveSessionFlows >= 0 ? "text-emerald-200" : "text-rose-200"}">{formatUsd(fiveSessionFlows)}</p></div>
-              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">20 sessions</p><p className="mt-1 text-xs font-semibold ${twentySessionFlows >= 0 ? "text-emerald-200" : "text-rose-200"}">{formatUsd(twentySessionFlows)}</p></div>
+              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">5 sessions</p><p className={"mt-1 text-xs font-semibold " + (fiveSessionFlows >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(fiveSessionFlows)}</p></div>
+              <div className="rounded-lg bg-white/[.04] p-2"><p className="text-[9px] text-slate-500">20 sessions</p><p className={"mt-1 text-xs font-semibold " + (twentySessionFlows >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(twentySessionFlows)}</p></div>
             </div>
             <p className="mt-3 border-t border-white/[.07] pt-3 text-[10px] leading-5 text-amber-100/80">ETF flows are one institutional-demand input. Needed: real yields, global liquidity and price/volume confirmation.</p>
           </article>
