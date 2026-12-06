@@ -14,10 +14,8 @@ function priorYear(data?: Dataset) {
   const current = data.observations[data.observations.length - 1];
   const target = new Date(current.date + "T00:00:00Z");
   target.setUTCFullYear(target.getUTCFullYear() - 1);
-  return data.observations.reduce<Point | null>((best, point) => {
-    const delta = Math.abs(Date.parse(point.date) - target.getTime());
-    return delta <= 45 * 86400000 && (!best || delta < Math.abs(Date.parse(best.date) - target.getTime())) ? point : best;
-  }, null);
+  const targetDate = target.toISOString().slice(0, 10);
+  return data.observations.find(point => point.date === targetDate) ?? null;
 }
 function fmt(value: number | null, suffix = "") { return value === null || !Number.isFinite(value) ? "Awaiting data" : value.toFixed(2) + suffix; }
 function trend(data?: Dataset) {
