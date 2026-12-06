@@ -37,7 +37,7 @@ export default async function AiEconomyPage() {
       ? supabase.from("ai_economy_observations")
           .select("period_start,value,unit,source_url,source_label,metadata,observed_at", { count: "exact" })
           .eq("series_id", etfSeries.id).order("period_start", { ascending: false }).limit(25)
-      : Promise.resolve({ data: [] as any[] }),
+      : Promise.resolve({ data: [] as any[], count: 0 }),
     capexSeries.length
       ? supabase.from("ai_economy_observations")
           .select("period_start,period_end,value,unit,source_url,source_label,metadata,observed_at")
@@ -56,7 +56,7 @@ export default async function AiEconomyPage() {
       : "$" + absolute.toLocaleString("en-US", { maximumFractionDigits: 0 });
     return (value < 0 ? "−" : value > 0 ? "+" : "") + amount;
   };
-  const capexByTicker = new Map<string, (typeof capexRows extends (infer T)[] | null ? T : never)>();
+  const capexByTicker = new Map<string, any>();
   for (const row of capexRows ?? []) {
     const ticker = String(row.metadata?.ticker ?? "UNKNOWN");
     if (!capexByTicker.has(ticker)) capexByTicker.set(ticker, row);
