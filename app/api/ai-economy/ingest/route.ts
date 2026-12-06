@@ -349,7 +349,7 @@ async function ingestNvdaSupplementalQuarterlyCapex(
     // adjacent header cells (for example "2026") instead of the first period value.
     const capexRowMatch = plainText.match(/Purchases related to property and equipment and intangible assets([\\s\\S]{0,180}?)(?=Acquisitions, net of cash acquired and other)/i);
     if (!capexRowMatch) continue;
-    const values = [...capexRowMatch[1].matchAll(/\\(?-?[\\d,]+(?:\\.\\d+)?\\)?/g)]
+    const values = [...capexRowMatch[1].matchAll(/\(?-?[\d,]+(?:\.\d+)?\)?/g)]
       .map(match => Math.abs(Number(match[0].replace(/[(),]/g, ""))))
       .filter(value => Number.isFinite(value));
     // The statement has four columns: current/prior three-month and current/prior
