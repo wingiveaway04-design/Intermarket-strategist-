@@ -32,7 +32,7 @@ export default async function AiEconomyPage() {
   const latestBrief = briefs?.[0];
   const etfSeries = series?.find(item => item.id && item.label.toLowerCase().includes("bitcoin etf aggregate net flows"));
   const capexSeries = series?.filter(item => item.category === "ai_capex") ?? [];
-  const [{ data: etfRows }, { data: capexRows }] = await Promise.all([
+  const [{ data: etfRows, count: etfTotalCount }, { data: capexRows }] = await Promise.all([
     etfSeries
       ? supabase.from("ai_economy_observations")
           .select("period_start,value,unit,source_url,source_label,metadata,observed_at", { count: "exact" })
@@ -46,7 +46,7 @@ export default async function AiEconomyPage() {
       : Promise.resolve({ data: [] as any[] }),
   ]);
   const etfData = etfRows ?? [];
-  const etfObservationCount = etfRows?.length ? etfData.length : 0;
+  const etfObservationCount = etfTotalCount ?? etfData.length;
   const latestEtf = etfData[0];
   const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
   const formatUsd = (value: number) => {
