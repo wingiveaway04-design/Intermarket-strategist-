@@ -414,9 +414,20 @@ async function ingestNvdaQuarterlyOperatingFallback(
     const periodStart=new Date(Date.parse(latestKnownEnd+"T00:00:00Z")+86400000).toISOString().slice(0,10);
     const duration=(Date.parse(periodEnd+"T00:00:00Z")-Date.parse(periodStart+"T00:00:00Z"))/86400000;
     if(duration<70||duration>120)continue;
-    const revenueMatch=plain.match(/\bRevenue\s+\$\s*([\d,]+)/i);
-    const rdMatch=plain.match(/\bResearch and development\s+([\d,]+)/i);
+    // Restrict extraction to the formal income statement. The release summary near
+    // the top reports rounded billions (for example "$115.8"), while the statement
+    // reports exact USD millions (for example "$115,844"). Searching the whole
+    // document can silently truncate the rounded summary to "115".
+    const incomeStatementStart=plain.indexOf("CONDENSED CONSOLIDATED STATEMENTS OF INCOME");
+    if(incomeStatementStart<0)continue;
+    const incomeStatement=plain.slice(incomeStatementStart);
+    const revenueMatch=incomeStatement.match(/\bRevenue\s+\$\s*([\d,]+)(?=\s|$)/i);
+    const rdMatch=incomeStatement.match(/\bResearch and development\s+([\d,]+)(?=\s|$)/i);
     if(!revenueMatch||!rdMatch)continue;
+    const revenueMillions=Number(revenueMatch[1].replace(/,/g,""));
+    const rdMillions=Number(rdMatch[1].replace(/,/g,""));
+    if(!Number.isFinite(revenueMillions)||revenueMillions<1000||
+       !Number.isFinite(rdMillions)||rdMillions<=0)continue;
     const fiscalMatch=plain.match(/third quarter fiscal\s+(\d{4})/i);
     const fiscalYear=fiscalMatch?Number(fiscalMatch[1]):null;
     const values=[
