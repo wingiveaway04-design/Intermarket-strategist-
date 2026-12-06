@@ -206,6 +206,74 @@ async function ingestIssuerFilingCapex(supabase: ReturnType<typeof createAdminCl
   return {received:extracted.length,written,error:null as string|null};
 }
 
+
+function quarterlyFactsForTag(facts: SecCompanyFacts, tag: string) {
+  const values = facts.facts?.["us-gaap"]?.[tag]?.units?.USD ?? [];
+  const groups = new Map<string, SecFact[]>();
+  for (const fact of values) {
+    if (!fact.start || !fact.end || !Number.isFinite(fact.val) || !fact.fy) continue;
+    if (fact.form !== "10-Q" && fact.form !== "10-K") continue;
+    if (!["Q1", "Q2", "Q3", "FY"].includes(fact.fp || "")) continue;
+    const days = (Date.parse(fact.end) - Date.parse(fact.start)) / 86400000;
+    if (days < 55 || days > 400) continue;
+    const key = String(fact.fy) + ":" + fact.fp;
+    groups.set(key, [...(groups.get(key) ?? []), fact]);
+  }
+  const pick = (fy: number, fp: string, min: number, max: number) =>
+    (groups.get(String(fy) + ":" + fp) ?? [])
+      .filter(f => {
+        const days = (Date.parse(f.end!) - Date.parse(f.start!)) / 86400000;
+        return days >= min && days <= max;
+      })
+      .sort((a,b) => String(b.filed || "").localeCompare(String(a.filed || "")))[0] ?? null;
+  const years = [...new Set([...groups.keys()].map(k => Number(k.split(":")[0])))].sort((a,b)=>a-b);
+  const result: Array<{start:string;end:string;value:number;fy:number;quarter:string;filed?:string;accession?:string}> = [];
+  for (const fy of years) {
+    const q1 = pick(fy,"Q1",55,125);
+    const q2d = pick(fy,"Q2",55,125);
+    const q2y = pick(fy,"Q2",145,225);
+    const q3d = pick(fy,"Q3",55,125);
+    const q3y = pick(fy,"Q3",235,315);
+    const annual = pick(fy,"FY",325,400);
+    const add = (f:SecFact|null,v:number,q:string,start:string,end:string) => {
+      if (f && Number.isFinite(v) && v >= 0 && end > start) result.push({start,end,value:v,fy,quarter:q,filed:f.filed,accession:f.accn});
+    };
+    if (q1) add(q1,Math.abs(q1.val),"Q1",q1.start!,q1.end!);
+    if (q2d) add(q2d,Math.abs(q2d.val),"Q2",q2d.start!,q2d.end!);
+    else if (q2y && q1 && q2y.start===q1.start && q2y.end>q1.end!) add(q2y,Math.abs(q2y.val)-Math.abs(q1.val),"Q2",new Date(Date.parse(q1.end!)+86400000).toISOString().slice(0,10),q2y.end!);
+    if (q3d) add(q3d,Math.abs(q3d.val),"Q3",q3d.start!,q3d.end!);
+    else if (q3y && q2y && q3y.start===q2y.start && q3y.end>q2y.end!) add(q3y,Math.abs(q3y.val)-Math.abs(q2y.val),"Q3",new Date(Date.parse(q2y.end!)+86400000).toISOString().slice(0,10),q3y.end!);
+    if (annual && q3y && annual.start===q3y.start && annual.end>q3y.end!) add(annual,Math.abs(annual.val)-Math.abs(q3y.val),"Q4",new Date(Date.parse(q3y.end!)+86400000).toISOString().slice(0,10),annual.end!);
+  }
+  return result.sort((a,b)=>a.end.localeCompare(b.end));
+}
+
+async function ingestSecQuarterlyCapex(supabase: ReturnType<typeof createAdminClient>, source: {id:string;name:string}, company: {ticker:string;name:string;cik:string}, facts: SecCompanyFacts) {
+  const candidates = SEC_CAPEX_TAGS.map((tag,priority)=>({tag,priority,periods:quarterlyFactsForTag(facts,tag)})).filter(x=>x.periods.length);
+  candidates.sort((a,b)=>b.periods[b.periods.length-1].end.localeCompare(a.periods[a.periods.length-1].end)||a.priority-b.priority);
+  const selected=candidates[0];
+  if(!selected)return {received:0,written:0};
+  const seriesId=await upsertSeries(supabase,{
+    series_key:"company_capex_quarterly_"+company.ticker.toLowerCase()+"_usd",
+    label:"Quarterly capital expenditures — "+company.name+" ("+company.ticker+")",
+    category:"ai_capex",unit:"USD",frequency:"quarterly",
+    description:"Quarterly company-wide capex derived from SEC cash-flow facts. Cumulative Q2/Q3/Q4 figures are differenced against prior reported periods where required. Not AI-specific.",
+    source_id:source.id,
+  });
+  const url="https://data.sec.gov/api/xbrl/companyfacts/CIK"+company.cik+".json";
+  const rows=selected.periods.map(x=>({
+    series_id:seriesId,source_id:source.id,period_start:x.start,period_end:x.end,
+    observed_at:new Date().toISOString(),value:x.value,unit:"USD",source_url:url,
+    source_label:"SEC CompanyFacts — "+company.name+" ("+company.ticker+")",
+    metadata:{company:company.name,ticker:company.ticker,fiscal_year:x.fy,fiscal_quarter:x.quarter,form:x.quarter==="Q4"?"10-K":"10-Q",filed:x.filed??null,accession:x.accession??null,xbrl_tag:selected.tag,source_method:"sec_companyfacts_quarterly",methodology:"Reported or derived quarterly company-wide capex; not AI-specific."}
+  }));
+  for(let i=0;i<rows.length;i+=100){
+    const {error}=await supabase.from("ai_economy_observations").upsert(rows.slice(i,i+100),{onConflict:"series_id,source_id,period_start,source_url"});
+    if(error)throw new Error(error.message);
+  }
+  return {received:rows.length,written:rows.length};
+}
+
 async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
   const source = await getActiveSource(supabase, "sec-edgar");
   const runId = await startRun(supabase, source.id, "sec-company-capex");
@@ -226,6 +294,9 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         });
         if (!response.ok) throw new Error(`SEC returned HTTP ${response.status}`);
         const facts = await response.json() as SecCompanyFacts;
+        const quarterly = await ingestSecQuarterlyCapex(supabase, source, company, facts);
+        received += quarterly.received;
+        written += quarterly.written;
         const selectedTag = chooseAnnualCapexFacts(facts);
         const periods = selectedTag?.periods ?? [];
         received += periods.length;
