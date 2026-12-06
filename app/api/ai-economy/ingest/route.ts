@@ -225,7 +225,7 @@ function quarterlyFactsForTag(facts: SecCompanyFacts, tag: string) {
         const days = (Date.parse(f.end!) - Date.parse(f.start!)) / 86400000;
         return days >= min && days <= max;
       })
-      .sort((a,b) => String(b.filed || "").localeCompare(String(a.filed || "")))[0] ?? null;
+      .sort((a,b) => String(b.end || "").localeCompare(String(a.end || "")) || String(b.filed || "").localeCompare(String(a.filed || "")))[0] ?? null;
   const years = [...new Set([...groups.keys()].map(k => Number(k.split(":")[0])))].sort((a,b)=>a-b);
   const result: Array<{start:string;end:string;value:number;fy:number;quarter:string;filed?:string;accession?:string}> = [];
   for (const fy of years) {
