@@ -343,15 +343,18 @@ async function ingestNvdaSupplementalQuarterlyCapex(
       .replace(/&#(\d+);/g,(_,code:string)=>String.fromCodePoint(Number(code)))
       .replace(/\s+/g," "));
     const dateMatch = plainText.match(/For the Quarter Ended\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
-    const rowMatch = html.match(/<tr\b[^>]*>[\s\S]*?Purchases related to property and equipment and intangible assets[\s\S]*?<\/tr>/i);
-    if (!dateMatch || !rowMatch) continue;
-    const cells = [...rowMatch[0].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
-      .map(match=>htmlCellText(match[1].replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ")));
-    const values = cells.slice(1).map(cell=>{
-      const cleaned=cell.replace(/[,$()\s]/g,"");
-      return /^-?\d+(?:\.\d+)?$/.test(cleaned) ? Math.abs(Number(cleaned)) : null;
-    }).filter((value):value is number=>value!==null);
-    if (!values.length) continue;
+    if (!dateMatch) continue;
+    // Parse the exact cash-flow line from normalized document text. The SEC exhibit
+    // contains nested/irregular table markup, so a <tr>-based parser can capture
+    // adjacent header cells (for example "2026") instead of the first period value.
+    const capexRowMatch = plainText.match(/Purchases related to property and equipment and intangible assets([\\s\\S]{0,180}?)(?=Acquisitions, net of cash acquired and other)/i);
+    if (!capexRowMatch) continue;
+    const values = [...capexRowMatch[1].matchAll(/\\(?-?[\\d,]+(?:\\.\\d+)?\\)?/g)]
+      .map(match => Math.abs(Number(match[0].replace(/[(),]/g, ""))))
+      .filter(value => Number.isFinite(value));
+    // The statement has four columns: current/prior three-month and current/prior
+    // nine-month values. Require all four to avoid accepting a partial/misaligned row.
+    if (values.length !== 4) continue;
     const periodEndDate = new Date(dateMatch[1] + " UTC");
     if (!Number.isFinite(periodEndDate.getTime())) continue;
     const periodEnd = periodEndDate.toISOString().slice(0,10);
