@@ -827,6 +827,98 @@ async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClie
   }
 }
 
+
+type FredSeriesDefinition = {
+  fredId: string; seriesKey: string; label: string; unit: string;
+  frequency: "daily" | "weekly"; description: string;
+};
+
+const FRED_MACRO_SERIES: FredSeriesDefinition[] = [
+  { fredId:"DGS10", seriesKey:"us_treasury_10y_yield_pct", label:"U.S. Treasury 10-year constant maturity yield", unit:"percent", frequency:"daily", description:"Daily 10-year U.S. Treasury constant-maturity nominal market yield." },
+  { fredId:"DGS2", seriesKey:"us_treasury_2y_yield_pct", label:"U.S. Treasury 2-year constant maturity yield", unit:"percent", frequency:"daily", description:"Daily 2-year U.S. Treasury constant-maturity market yield." },
+  { fredId:"DFII10", seriesKey:"us_treasury_10y_real_yield_pct", label:"U.S. Treasury 10-year inflation-indexed real yield", unit:"percent", frequency:"daily", description:"Daily 10-year Treasury Inflation-Protected Securities (TIPS) constant-maturity real yield." },
+  { fredId:"T10YIE", seriesKey:"us_10y_breakeven_inflation_pct", label:"U.S. 10-year breakeven inflation rate", unit:"percent", frequency:"daily", description:"Daily 10-year breakeven inflation rate; a market-based inflation-compensation measure, not a pure inflation forecast." },
+  { fredId:"DTWEXBGS", seriesKey:"us_nominal_broad_dollar_index", label:"Nominal broad U.S. dollar index", unit:"index", frequency:"daily", description:"Federal Reserve nominal broad trade-weighted U.S. dollar index. This is a broad-dollar proxy, not the ICE U.S. Dollar Index (DXY)." },
+  { fredId:"WALCL", seriesKey:"federal_reserve_total_assets_usd_millions", label:"Federal Reserve total assets", unit:"USD millions", frequency:"weekly", description:"Federal Reserve total assets in millions of U.S. dollars; a domestic balance-sheet/liquidity context indicator, not a complete global-liquidity measure." },
+];
+
+function parseFredCsv(csv: string, fredId: string) {
+  const lines = csv.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+  if (lines.length < 2) throw new Error("FRED CSV contained no observation rows for " + fredId + ".");
+  const headers = lines[0].split(",").map(value => value.trim().replace(/^"|"$/g, ""));
+  const dateIndex = headers.indexOf("observation_date");
+  const valueIndex = headers.indexOf(fredId);
+  if (dateIndex < 0 || valueIndex < 0) throw new Error("FRED CSV schema mismatch for " + fredId + ".");
+  return lines.slice(1).flatMap(line => {
+    const cells = line.split(",");
+    const date = (cells[dateIndex] ?? "").trim().replace(/^"|"$/g, "");
+    const raw = (cells[valueIndex] ?? "").trim().replace(/^"|"$/g, "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !raw || raw === ".") return [];
+    const value = Number(raw);
+    return Number.isFinite(value) ? [{ date, value }] : [];
+  });
+}
+
+async function ingestFredMacroFoundation(supabase: ReturnType<typeof createAdminClient>) {
+  const source = await getActiveSource(supabase, "fred");
+  const runId = await startRun(supabase, source.id, "fred-macro-foundation");
+  let received = 0;
+  let written = 0;
+  const errors: string[] = [];
+  const startDate = "2024-01-01";
+
+  try {
+    for (const definition of FRED_MACRO_SERIES) {
+      try {
+        const datasetUrl = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=" +
+          encodeURIComponent(definition.fredId) + "&cosd=" + startDate;
+        const response = await fetch(datasetUrl, {
+          headers: { "User-Agent": "Intermarket Strategist research operations", "Accept": "text/csv" },
+          cache: "no-store",
+          signal: AbortSignal.timeout(25000),
+        });
+        if (!response.ok) throw new Error("FRED returned HTTP " + response.status + " for " + definition.fredId + ".");
+        const observations = parseFredCsv(await response.text(), definition.fredId);
+        if (!observations.length) throw new Error("No valid observations returned for " + definition.fredId + ".");
+        received += observations.length;
+
+        const seriesId = await upsertSeries(supabase, {
+          series_key: definition.seriesKey, label: definition.label, category: "macro",
+          unit: definition.unit, frequency: definition.frequency,
+          description: definition.description, source_id: source.id,
+        });
+        const rows = observations.map(item => ({
+          series_id: seriesId, source_id: source.id,
+          period_start: item.date, period_end: item.date,
+          observed_at: new Date().toISOString(), value: item.value, unit: definition.unit,
+          source_url: datasetUrl,
+          source_label: "Federal Reserve Economic Data (FRED) — " + definition.fredId,
+          metadata: {
+            provider: "Federal Reserve Economic Data (FRED)", fred_series_id: definition.fredId,
+            frequency: definition.frequency, retrieval_start: startDate,
+            methodology: definition.description, observation_status: "reported",
+          },
+        }));
+        for (let offset = 0; offset < rows.length; offset += 100) {
+          const { error } = await supabase.from("ai_economy_observations")
+            .upsert(rows.slice(offset, offset + 100), { onConflict: "series_id,source_id,period_start,source_url" });
+          if (error) throw new Error("Could not store " + definition.fredId + ": " + error.message);
+          written += Math.min(100, rows.length - offset);
+        }
+      } catch (error) {
+        errors.push(definition.fredId + ": " + (error instanceof Error ? error.message : "unknown FRED ingestion error"));
+      }
+    }
+    const status = errors.length ? (written > 0 ? "partial" : "failed") : "succeeded";
+    await finishRun(supabase, runId, status, received, written, errors.join("; "));
+    return { job: "fred-macro-foundation", status, received, written, errors };
+  } catch (error) {
+    await finishRun(supabase, runId, written > 0 ? "partial" : "failed", received, written,
+      error instanceof Error ? error.message : "Unknown FRED ingestion error");
+    throw error;
+  }
+}
+
 async function executeIngestion() {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return Response.json({ error: "Supabase server credentials are not configured for this deployment. Ask the project administrator to configure the Preview environment." }, { status: 503 });
@@ -842,7 +934,10 @@ async function executeIngestion() {
     try { results.push(await ingestBitcoinEtfFlows(supabase)); }
     catch (error) { failures.push(`Bitcoin ETF flows: ${error instanceof Error ? error.message : "unknown error"}`); }
 
-    const allSucceeded = results.length === 2 && failures.length === 0 && results.every(result => result.status === "succeeded");
+    try { results.push(await ingestFredMacroFoundation(supabase)); }
+    catch (error) { failures.push("FRED macro foundation: " + (error instanceof Error ? error.message : "unknown error")); }
+
+    const allSucceeded = results.length === 3 && failures.length === 0 && results.every(result => result.status === "succeeded");
     const anySucceeded = results.some(result => result.status === "succeeded" || result.status === "partial");
     return Response.json({ status: allSucceeded ? "succeeded" : anySucceeded ? "partial" : "failed", results, failures }, {
       status: allSucceeded ? 200 : anySucceeded ? 207 : 500,
