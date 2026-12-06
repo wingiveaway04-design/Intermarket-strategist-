@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import MacroIntelligenceSuite from "./components/macro-intelligence-suite";
 
 const ASSETS = [
   { symbol: "XAUUSD", name: "Gold", note: "Real yields, energy inflation, reserve demand and risk hedging" },
@@ -32,7 +33,7 @@ export default async function AiEconomyPage() {
   const latestBrief = briefs?.[0];
   const etfSeries = series?.find(item => item.id && item.label.toLowerCase().includes("bitcoin etf aggregate net flows"));
   const capexSeries = series?.filter(item => item.category === "ai_capex" && item.frequency === "annual") ?? [];
-  const fredSeriesKeys = ["us_treasury_10y_yield_pct","us_treasury_2y_yield_pct","us_treasury_10y_real_yield_pct","us_10y_breakeven_inflation_pct","us_nominal_broad_dollar_index","federal_reserve_total_assets_usd_millions"];
+  const fredSeriesKeys = ["us_treasury_10y_yield_pct","us_treasury_2y_yield_pct","us_treasury_10y_real_yield_pct","us_10y_breakeven_inflation_pct","us_nominal_broad_dollar_index","federal_reserve_total_assets_usd_millions","us_fed_target_upper_pct","us_fed_target_lower_pct","us_effective_fed_funds_rate_pct","us_cpi_all_items_index","us_core_cpi_index","us_pce_price_index","us_core_pce_price_index","us_unemployment_rate_pct","us_nonfarm_payrolls_thousands","us_industrial_production_index","us_retail_sales_index","us_recession_indicator"];
   const fredSeries = series?.filter(item => fredSeriesKeys.includes(item.series_key)) ?? [];
   const [{ data: etfRows, count: etfTotalCount }, { data: capexRows }] = await Promise.all([
     etfSeries
@@ -48,11 +49,20 @@ export default async function AiEconomyPage() {
       : Promise.resolve({ data: [] as any[] }),
   ]);
   const etfData = etfRows ?? [];
-  const { data: fredRows } = fredSeries.length
-    ? await supabase.from("ai_economy_observations").select("series_id,period_start,value,unit").in("series_id", fredSeries.map(item => item.id)).order("period_start", { ascending: false }).limit(250)
-    : { data: [] as any[] };
+  const fredResults = await Promise.all(fredSeries.map(async item => {
+    const limit = item.frequency === "daily" ? 3000 : 1000;
+    const { data } = await supabase.from("ai_economy_observations").select("series_id,period_start,value,unit")
+      .eq("series_id", item.id).order("period_start", { ascending: false }).limit(limit);
+    return { item, rows: data ?? [] };
+  }));
+  const fredRows = fredResults.flatMap(result => result.rows);
   const fredByKey = new Map<string, any[]>();
-  for (const item of fredSeries) fredByKey.set(item.series_key, (fredRows ?? []).filter(row => row.series_id === item.id));
+  for (const result of fredResults) fredByKey.set(result.item.series_key, result.rows);
+  const macroDatasets = Object.fromEntries(fredResults.map(({item,rows}) => [item.series_key, {
+    label: item.label, unit: item.unit,
+    observations: rows.map(row => ({ date: row.period_start, value: Number(row.value) }))
+      .filter(point => Number.isFinite(point.value)).sort((a,b) => a.date.localeCompare(b.date)),
+  }]));
   const macroDefinitions = [
     { key:"us_treasury_10y_yield_pct",label:"U.S. 10-year yield",detail:"Nominal Treasury yield",kind:"rate" },
     { key:"us_treasury_2y_yield_pct",label:"U.S. 2-year yield",detail:"Policy-sensitive Treasury yield",kind:"rate" },
@@ -150,39 +160,7 @@ export default async function AiEconomyPage() {
         </div>)}
       </section>
 
-      <section className="mt-8 rounded-2xl border border-cyan-200/[.14] bg-[#0d1b2c] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div>
-          <p className="text-[10px] font-bold uppercase tracking-[.17em] text-cyan-200/70">Macro data foundation · FRED</p>
-          <h2 className="mt-1 text-xl font-semibold">U.S. rates, inflation & liquidity context</h2>
-          <p className="mt-2 max-w-3xl text-xs leading-6 text-slate-400">Verified FRED observations. Changes compare the latest observation with approximately five trading sessions earlier, or the prior weekly observation for Fed assets.</p>
-        </div><span className="rounded-full border border-emerald-300/20 bg-emerald-300/[.06] px-3 py-1.5 text-[9px] font-bold uppercase tracking-wide text-emerald-200">{fredRows?.length ? "FRED observations loaded" : "Awaiting FRED data"}</span></div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {macroCards.map(card => <article key={card.key} className="rounded-xl border border-white/[.07] bg-black/15 p-4">
-            <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.12em] text-slate-300">{card.label}</p><p className="mt-1 text-[10px] leading-4 text-slate-500">{card.detail}</p></div><span className="rounded-md border border-cyan-200/15 bg-cyan-200/[.05] px-2 py-1 text-[9px] text-cyan-100">FRED</span></div>
-            <p className="mt-4 text-2xl font-semibold tabular-nums text-slate-100">{formatMacroValue(card)}</p>
-            <p className={"mt-1 text-[10px] font-medium tabular-nums "+(card.change===null?"text-slate-500":card.change>0?"text-amber-200":card.change<0?"text-cyan-200":"text-slate-400")}>{formatMacroChange(card)}</p>
-            <div className="mt-4 flex h-10 items-end gap-[3px]" aria-label={card.label+" recent observation history"}>
-              {card.points.length?card.points.map((point,index)=>{const range=card.max-card.min;const height=range>0?18+((point-card.min)/range)*82:50;return <span key={index} className="min-w-0 flex-1 rounded-t-[2px] bg-cyan-200/50" style={{height:height+"%"}}/>;}):<span className="text-[10px] text-slate-600">No history available</span>}
-            </div>
-            <p className="mt-3 border-t border-white/[.06] pt-2 text-[9px] text-slate-500">Latest observation: {card.latest?.period_start??"Not available"}</p>
-          </article>)}
-        </div>
-        <p className="mt-4 text-[10px] leading-5 text-slate-500">Real yields and breakeven inflation are distinct measures. The broad dollar index is not ICE DXY. Fed total assets are a domestic balance-sheet indicator, not a complete global-liquidity measure. These are macro context, not standalone trade signals.</p>
-      </section>
-
-      <section className="mt-8 rounded-2xl border border-violet-200/[.14] bg-[#0d1b2c] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.17em] text-violet-200/70">Macro intelligence layer · v1</p><h2 className="mt-1 text-xl font-semibold">Rates, curve & liquidity transmission</h2><p className="mt-2 max-w-3xl text-xs leading-6 text-slate-400">Rule-based interpretation of observed FRED inputs. These are conditional macro context, not forecasts or trade recommendations.</p></div><span className="rounded-full border border-violet-200/20 bg-violet-200/[.06] px-3 py-1.5 text-[9px] font-bold uppercase tracking-wide text-violet-100">Observed data · conditional reading</span></div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">10Y − 2Y curve spread</p><p className="mt-3 text-2xl font-semibold tabular-nums">{curveLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Calculated from latest nominal Treasury yields. Positive = steeper/normal; negative = inverted.</p></article>
-          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Real-yield change</p><p className="mt-3 text-2xl font-semibold tabular-nums">{realYieldLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Latest versus approximately five observations earlier; higher real yields can tighten financial conditions.</p></article>
-          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Inflation compensation</p><p className="mt-3 text-2xl font-semibold tabular-nums">{breakeven===null?"Unavailable":breakeven.toFixed(2)+"%"}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">10-year breakeven is a market-based measure, not a pure forecast of future CPI.</p></article>
-          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Fed balance-sheet change</p><p className="mt-3 text-2xl font-semibold tabular-nums">{fedAssetsLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Weekly observation comparison. This is not a comprehensive global-liquidity measure.</p></article>
-        </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {macroReadings.map(item => <article key={item.asset} className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold tracking-[.13em] text-violet-200">{item.asset} · MACRO LENS</p><p className="mt-3 text-sm font-semibold text-slate-100">{item.title}</p><p className="mt-2 text-lg font-semibold tabular-nums text-slate-100">{item.value}</p><p className="mt-2 text-[10px] leading-5 text-slate-400">{item.detail}</p><span className="mt-3 inline-flex rounded-full border border-white/[.08] bg-white/[.04] px-2 py-1 text-[9px] uppercase tracking-wide text-slate-300">{item.status}</span></article>)}
-        </div>
-        <p className="mt-4 text-[10px] leading-5 text-slate-500">Coverage gaps: global liquidity, U.S.-peer rate differentials, peer growth, official central-bank gold purchases, energy prices and semiconductor-cycle data are not yet integrated. Missing inputs are deliberately not inferred.</p>
-      </section>
+      <MacroIntelligenceSuite datasets={macroDatasets} />
 
       <section className="mt-8">
         <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[.17em] text-cyan-200/70">Cross-asset transmission</p><h2 className="mt-1 text-xl font-semibold">What the AI economy means for markets</h2></div><span className="text-[10px] text-slate-500">Analyst assessments · not live signals</span></div>
