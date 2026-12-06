@@ -8,10 +8,10 @@ type Props = { datasets: Record<string, Dataset> };
 
 const windows = [{ label: "1Y", months: 12 }, { label: "3Y", months: 36 }, { label: "5Y", months: 60 }, { label: "MAX", months: 0 }];
 
-function latest(data?: Dataset) { return data?.observations?.[0] ?? null; }
+function latest(data?: Dataset) { const rows = data?.observations ?? []; return rows[rows.length - 1] ?? null; }
 function priorYear(data?: Dataset) {
   if (!data?.observations?.length) return null;
-  const current = data.observations[0];
+  const current = data.observations[data.observations.length - 1];
   const target = new Date(current.date + "T00:00:00Z");
   target.setUTCFullYear(target.getUTCFullYear() - 1);
   return data.observations.reduce<Point | null>((best, point) => {
@@ -99,8 +99,9 @@ export default function MacroIntelligenceSuite({ datasets }: Props) {
   };
   const payrollChange = (() => {
     const rows = payrolls?.observations ?? [];
-    const previous = rows.length > 1 ? rows.find(p => p.date < rows[0].date) : null;
-    return previous ? rows[0].value - previous.value : null;
+    const current = rows[rows.length - 1];
+    const previous = rows.length > 1 ? rows[rows.length - 2] : null;
+    return current && previous ? current.value - previous.value : null;
   })();
   const economicMetrics = [
     { name:"Headline CPI", value:yoy(cpi), suffix:"%", direction:"lower", detail:"Year-over-year consumer price index" },
