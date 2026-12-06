@@ -61,6 +61,7 @@ export default async function AiEconomyPage() {
     const ticker = String(row.metadata?.ticker ?? "UNKNOWN");
     if (!capexByTicker.has(ticker)) capexByTicker.set(ticker, row);
   }
+  const currentCapexCount = Array.from(capexByTicker.values()).filter(row => String(row.period_end ?? "") >= "2024-01-01").length;
   const biasTone: Record<string, string> = {
     bullish: "border-emerald-300/20 bg-emerald-300/[.07] text-emerald-200",
     bearish: "border-rose-300/20 bg-rose-300/[.07] text-rose-200",
@@ -132,13 +133,20 @@ export default async function AiEconomyPage() {
         <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
           <p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Corporate investment monitor</p><h2 className="mt-1 text-lg font-semibold">Hyperscaler & semiconductor capex</h2>
           <p className="mt-1 text-[11px] text-slate-500">Latest annual company-wide capital expenditure disclosures</p>
-          <div className="mt-4 space-y-2">
-            {Array.from(capexByTicker.entries()).map(([ticker, row]) => <div key={ticker} className="rounded-xl border border-white/[.06] bg-black/10 p-3">
-              <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold text-slate-200">{ticker}</p><p className="mt-1 text-[10px] text-slate-500">{row.metadata?.company ?? "Company"} · FY{row.metadata?.fiscal_year ?? "—"} · filed {row.metadata?.filed ?? "—"}</p></div><p className="text-sm font-semibold tabular-nums text-slate-100">{formatUsd(Number(row.value))}</p></div>
-            </div>)}
+          <div className="mt-4 rounded-xl border border-white/[.06] bg-black/10 px-3 py-2 text-[10px] text-slate-400">Coverage check: {currentCapexCount} of {capexByTicker.size} tracked companies have FY2024 or newer observations.</div>
+          <div className="mt-3 space-y-2">
+            {Array.from(capexByTicker.entries()).map(([ticker, row]) => {
+              const isHistoricalOnly = String(row.period_end ?? "") < "2024-01-01";
+              const periodYear = row.period_end ? String(row.period_end).slice(0, 4) : "—";
+              return <div key={ticker} className="rounded-xl border border-white/[.06] bg-black/10 p-3">
+                <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold text-slate-200">{ticker}</p><p className="mt-1 text-[10px] text-slate-500">{row.metadata?.company ?? "Company"} · period ended {row.period_end ?? "—"} · filed {row.metadata?.filed ?? "—"}</p></div>
+                  {isHistoricalOnly ? <span className="text-right text-[10px] font-semibold text-amber-200">Historical only<br/>FY {periodYear}</span> : <p className="text-sm font-semibold tabular-nums text-slate-100">{formatUsd(Number(row.value))}</p>}
+                </div>
+              </div>;
+            })}
             {!capexByTicker.size && <p className="rounded-xl border border-dashed border-white/10 p-5 text-xs text-slate-500">Company capex observations will appear after successful collection.</p>}
           </div>
-          <p className="mt-4 text-[10px] leading-5 text-amber-200/70">Important: these are company-wide PP&E cash expenditures, not AI-only spending. They are infrastructure investment proxies and must not be presented as isolated AI capex.</p>
+          <p className="mt-4 text-[10px] leading-5 text-amber-200/70">Important: these are company-wide PP&E cash expenditures, not AI-only spending. Historical-only companies are deliberately flagged rather than shown as current values.</p>
         </div>
       </section>
 
