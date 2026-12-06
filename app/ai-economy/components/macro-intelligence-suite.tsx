@@ -99,7 +99,8 @@ export default function MacroIntelligenceSuite({ datasets }: Props) {
   };
   const payrollChange = (() => {
     const rows = payrolls?.observations ?? [];
-    const previous = rows.length > 1 ? rows.find(p => p.date < rows[0].date) : null;\n    return previous ? rows[0].value - previous.value : null;
+    const previous = rows.length > 1 ? rows.find(p => p.date < rows[0].date) : null;
+    return previous ? rows[0].value - previous.value : null;
   })();
   const economicMetrics = [
     { name:"Headline CPI", value:yoy(cpi), suffix:"%", direction:"lower", detail:"Year-over-year consumer price index" },
