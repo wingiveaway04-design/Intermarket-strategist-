@@ -830,7 +830,7 @@ async function ingestBitcoinEtfFlows(supabase: ReturnType<typeof createAdminClie
 
 type FredSeriesDefinition = {
   fredId: string; seriesKey: string; label: string; unit: string;
-  frequency: "daily" | "weekly"; description: string;
+  frequency: "daily" | "weekly" | "monthly" | "quarterly"; description: string; startDate?: string;
 };
 
 const FRED_MACRO_SERIES: FredSeriesDefinition[] = [
@@ -840,6 +840,18 @@ const FRED_MACRO_SERIES: FredSeriesDefinition[] = [
   { fredId:"T10YIE", seriesKey:"us_10y_breakeven_inflation_pct", label:"U.S. 10-year breakeven inflation rate", unit:"percent", frequency:"daily", description:"Daily 10-year breakeven inflation rate; a market-based inflation-compensation measure, not a pure inflation forecast." },
   { fredId:"DTWEXBGS", seriesKey:"us_nominal_broad_dollar_index", label:"Nominal broad U.S. dollar index", unit:"index", frequency:"daily", description:"Federal Reserve nominal broad trade-weighted U.S. dollar index. This is a broad-dollar proxy, not the ICE U.S. Dollar Index (DXY)." },
   { fredId:"WALCL", seriesKey:"federal_reserve_total_assets_usd_millions", label:"Federal Reserve total assets", unit:"USD millions", frequency:"weekly", description:"Federal Reserve total assets in millions of U.S. dollars; a domestic balance-sheet/liquidity context indicator, not a complete global-liquidity measure." },
+  { fredId:"DFEDTARU", seriesKey:"us_fed_target_upper_pct", label:"Federal Reserve target rate — upper bound", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Upper bound of the Federal Reserve federal funds target range." },
+  { fredId:"DFEDTARL", seriesKey:"us_fed_target_lower_pct", label:"Federal Reserve target rate — lower bound", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Lower bound of the Federal Reserve federal funds target range." },
+  { fredId:"DFF", seriesKey:"us_effective_fed_funds_rate_pct", label:"Effective federal funds rate", unit:"percent", frequency:"daily", startDate:"2010-01-01", description:"Effective federal funds rate, the realised overnight rate in the federal funds market." },
+  { fredId:"CPIAUCSL", seriesKey:"us_cpi_all_items_index", label:"U.S. CPI — all items", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Consumer Price Index for All Urban Consumers, all items, seasonally adjusted." },
+  { fredId:"CPILFESL", seriesKey:"us_core_cpi_index", label:"U.S. CPI — all items less food and energy", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Core Consumer Price Index for All Urban Consumers, seasonally adjusted." },
+  { fredId:"PCEPI", seriesKey:"us_pce_price_index", label:"U.S. PCE price index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Personal Consumption Expenditures price index, seasonally adjusted." },
+  { fredId:"PCEPILFE", seriesKey:"us_core_pce_price_index", label:"U.S. core PCE price index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Personal Consumption Expenditures price index excluding food and energy, seasonally adjusted." },
+  { fredId:"UNRATE", seriesKey:"us_unemployment_rate_pct", label:"U.S. unemployment rate", unit:"percent", frequency:"monthly", startDate:"2010-01-01", description:"Civilian unemployment rate, seasonally adjusted." },
+  { fredId:"PAYEMS", seriesKey:"us_nonfarm_payrolls_thousands", label:"U.S. total nonfarm payroll employment", unit:"thousands", frequency:"monthly", startDate:"2010-01-01", description:"Total nonfarm payroll employment, seasonally adjusted, thousands of persons." },
+  { fredId:"INDPRO", seriesKey:"us_industrial_production_index", label:"U.S. industrial production index", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Industrial production total index, seasonally adjusted." },
+  { fredId:"RSAFS", seriesKey:"us_retail_sales_index", label:"U.S. advance retail sales", unit:"index", frequency:"monthly", startDate:"2010-01-01", description:"Advance retail and food services sales, seasonally adjusted." },
+  { fredId:"USREC", seriesKey:"us_recession_indicator", label:"U.S. recession indicator (NBER)", unit:"binary", frequency:"monthly", startDate:"1967-01-01", description:"FRED recession indicator based on NBER business-cycle dates; 1 denotes a recession month, 0 denotes no recession." },
 ];
 
 function parseFredCsv(csv: string, fredId: string) {
@@ -865,13 +877,13 @@ async function ingestFredMacroFoundation(supabase: ReturnType<typeof createAdmin
   let received = 0;
   let written = 0;
   const errors: string[] = [];
-  const startDate = "2024-01-01";
+  const defaultStartDate = "2024-01-01";
 
   try {
     for (const definition of FRED_MACRO_SERIES) {
       try {
         const datasetUrl = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=" +
-          encodeURIComponent(definition.fredId) + "&cosd=" + startDate;
+          encodeURIComponent(definition.fredId) + "&cosd=" + (definition.startDate || defaultStartDate);
         const response = await fetch(datasetUrl, {
           headers: { "User-Agent": "Intermarket Strategist research operations", "Accept": "text/csv" },
           cache: "no-store",
@@ -895,7 +907,7 @@ async function ingestFredMacroFoundation(supabase: ReturnType<typeof createAdmin
           source_label: "Federal Reserve Economic Data (FRED) — " + definition.fredId,
           metadata: {
             provider: "Federal Reserve Economic Data (FRED)", fred_series_id: definition.fredId,
-            frequency: definition.frequency, retrieval_start: startDate,
+            frequency: definition.frequency, retrieval_start: definition.startDate || defaultStartDate,
             methodology: definition.description, observation_status: "reported",
           },
         }));
