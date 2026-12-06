@@ -99,7 +99,7 @@ export default function MacroIntelligenceSuite({ datasets }: Props) {
   };
   const payrollChange = (() => {
     const rows = payrolls?.observations ?? [];
-    return rows.length > 1 ? rows[0].value - rows.find(p => p.date <= rows[0].date.slice(0,7)+"-01" && p.date !== rows[0].date)?.value! : null;
+    const previous = rows.length > 1 ? rows.find(p => p.date < rows[0].date) : null;\n    return previous ? rows[0].value - previous.value : null;
   })();
   const economicMetrics = [
     { name:"Headline CPI", value:yoy(cpi), suffix:"%", direction:"lower", detail:"Year-over-year consumer price index" },
@@ -153,7 +153,7 @@ export default function MacroIntelligenceSuite({ datasets }: Props) {
         <div className="grid gap-3 sm:grid-cols-3">
           <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] uppercase tracking-wide text-slate-400">Current 10Y − 2Y spread</p><p className="mt-2 text-2xl font-semibold tabular-nums">{curveNow?(curveNow.spread>0?"+":"")+curveNow.spread.toFixed(2)+" pp":"Awaiting data"}</p><p className="mt-2 text-[10px] text-slate-500">Latest matched daily observations</p></article>
           <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] uppercase tracking-wide text-slate-400">Curve regime</p><p className="mt-2 text-xl font-semibold">{curveNow?(curveNow.spread<0?"Inverted":curveNow.spread<.25?"Flat / near-flat":"Positive / steeper"):"Unavailable"}</p><p className="mt-2 text-[10px] text-slate-500">A negative spread means the 10-year yield is below the 2-year yield.</p></article>
-          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] uppercase tracking-wide text-slate-400">Recession risk monitor</p><p className="mt-2 text-xl font-semibold">{recessionRisk}</p><p className="mt-2 text-[10px] text-slate-500">{currentInversionRun?currentInversionRun+" consecutive daily observations inverted.":latestInversion?"Most recent historical inversion: "+latestInversion.date:"No inversion in loaded history."}</p></article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] uppercase tracking-wide text-slate-400">Recession risk monitor</p><p className="mt-2 text-xl font-semibold">{recessionRisk}</p><p className="mt-2 text-[10px] text-slate-500">{currentInversionRun?currentInversionRun+" consecutive market observations inverted.":latestInversion?"Most recent historical inversion: "+latestInversion.date:"No inversion in loaded history."}</p></article>
         </div>
         <div className="rounded-xl border border-white/[.07] bg-black/15 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">U.S. Treasury yield curve divergence</h3><p className="mt-1 text-[10px] text-slate-500">10-year and 2-year yields, plus their spread. Shaded bands indicate NBER recession months (FRED USREC).</p></div><div className="flex gap-1">{windows.map(w=><button key={w.label} onClick={()=>setWindowKey(w.label)} className={"rounded-lg px-2.5 py-1.5 text-[10px] font-semibold "+(windowKey===w.label?"bg-cyan-200 text-[#07111f]":"border border-white/[.08] text-slate-300")}>{w.label}</button>)}</div></div>
