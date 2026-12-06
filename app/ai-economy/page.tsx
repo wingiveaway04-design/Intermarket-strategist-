@@ -30,6 +30,36 @@ export default async function AiEconomyPage() {
 
   const latestRun = runs?.[0];
   const latestBrief = briefs?.[0];
+  const etfSeries = series?.find(item => item.id && item.label.toLowerCase().includes("bitcoin etf aggregate net flows"));
+  const capexSeries = series?.filter(item => item.category === "ai_capex") ?? [];
+  const [{ data: etfRows }, { data: capexRows }] = await Promise.all([
+    etfSeries
+      ? supabase.from("ai_economy_observations")
+          .select("period_start,value,unit,source_url,source_label,metadata,observed_at")
+          .eq("series_id", etfSeries.id).order("period_start", { ascending: false }).limit(25)
+      : Promise.resolve({ data: [] as any[] }),
+    capexSeries.length
+      ? supabase.from("ai_economy_observations")
+          .select("period_start,period_end,value,unit,source_url,source_label,metadata,observed_at")
+          .in("series_id", capexSeries.map(item => item.id))
+          .order("period_end", { ascending: false }).limit(50)
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+  const etfData = etfRows ?? [];
+  const latestEtf = etfData[0];
+  const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
+  const formatUsd = (value: number) => {
+    const absolute = Math.abs(value);
+    const amount = absolute >= 1_000_000_000 ? "$" + (absolute / 1_000_000_000).toFixed(2) + "B"
+      : absolute >= 1_000_000 ? "$" + (absolute / 1_000_000).toFixed(1) + "M"
+      : "$" + absolute.toLocaleString("en-US", { maximumFractionDigits: 0 });
+    return (value < 0 ? "−" : value > 0 ? "+" : "") + amount;
+  };
+  const capexByTicker = new Map<string, (typeof capexRows extends (infer T)[] | null ? T : never)>();
+  for (const row of capexRows ?? []) {
+    const ticker = String(row.metadata?.ticker ?? "UNKNOWN");
+    if (!capexByTicker.has(ticker)) capexByTicker.set(ticker, row);
+  }
   const biasTone: Record<string, string> = {
     bullish: "border-emerald-300/20 bg-emerald-300/[.07] text-emerald-200",
     bearish: "border-rose-300/20 bg-rose-300/[.07] text-rose-200",
@@ -76,6 +106,38 @@ export default async function AiEconomyPage() {
               </div>) : <p className="text-[11px] text-slate-500">No analyst impact assessment published yet.</p>}
             </div>
           </article>)}
+        </div>
+      </section>
+
+      <section className="mt-8 grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
+        <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Institutional capital flows</p><h2 className="mt-1 text-lg font-semibold">U.S. spot Bitcoin ETF flows</h2><p className="mt-1 text-[11px] text-slate-500">Daily aggregate net subscriptions and redemptions · USD</p></div>
+            <span className="rounded-full border border-emerald-300/20 bg-emerald-300/[.06] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-200">{etfData.length ? "Dataset loaded" : "Awaiting data"}</span>
+          </div>
+          {latestEtf ? <>
+            <div className="mt-5 grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-black/15 p-3"><p className="text-[9px] uppercase tracking-wide text-slate-500">Latest session</p><p className={"mt-2 text-sm font-semibold " + (Number(latestEtf.value) >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(Number(latestEtf.value))}</p><p className="mt-1 text-[9px] text-slate-500">{latestEtf.period_start}</p></div>
+              <div className="rounded-xl bg-black/15 p-3"><p className="text-[9px] uppercase tracking-wide text-slate-500">Last 5 sessions</p><p className={"mt-2 text-sm font-semibold " + (flowTotal(etfData.slice(0,5)) >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(flowTotal(etfData.slice(0,5)))}</p><p className="mt-1 text-[9px] text-slate-500">Rolling total</p></div>
+              <div className="rounded-xl bg-black/15 p-3"><p className="text-[9px] uppercase tracking-wide text-slate-500">Last 20 sessions</p><p className={"mt-2 text-sm font-semibold " + (flowTotal(etfData.slice(0,20)) >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(flowTotal(etfData.slice(0,20)))}</p><p className="mt-1 text-[9px] text-slate-500">Rolling total</p></div>
+            </div>
+            <div className="mt-5"><div className="mb-2 flex items-center justify-between"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Recent sessions</p><p className="text-[9px] text-slate-500">Newest first</p></div>
+              <div className="space-y-1.5">{etfData.slice(0,7).map(row => <div key={row.period_start} className="flex items-center justify-between rounded-lg border border-white/[.04] px-3 py-2"><span className="text-[11px] text-slate-400">{row.period_start}</span><span className={"text-xs font-semibold tabular-nums " + (Number(row.value) >= 0 ? "text-emerald-200" : "text-rose-200")}>{formatUsd(Number(row.value))}</span></div>)}</div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[.06] pt-3 text-[9px] text-slate-500"><span>{etfData.length > 0 ? "Showing " + etfData.length + " recent observations · 744 total stored" : ""}</span><a href={latestEtf.source_url} target="_blank" rel="noreferrer" className="text-cyan-200 hover:text-cyan-100">TFTC source ↗</a></div>
+          </> : <p className="mt-5 rounded-xl border border-dashed border-white/10 p-5 text-xs text-slate-500">ETF flow observations will appear after successful collection.</p>}
+          <p className="mt-3 text-[10px] leading-5 text-slate-500">Flow data is a secondary aggregate dataset. Positive values indicate net inflows; negative values indicate net outflows. Flows are one input to BTC analysis, not a standalone trading signal.</p>
+        </div>
+        <div className="rounded-2xl border border-white/[.08] bg-[#0d1b2c] p-5">
+          <p className="text-[10px] font-bold uppercase tracking-[.16em] text-cyan-200/70">Corporate investment monitor</p><h2 className="mt-1 text-lg font-semibold">Hyperscaler & semiconductor capex</h2>
+          <p className="mt-1 text-[11px] text-slate-500">Latest annual company-wide capital expenditure disclosures</p>
+          <div className="mt-4 space-y-2">
+            {Array.from(capexByTicker.entries()).map(([ticker, row]) => <div key={ticker} className="rounded-xl border border-white/[.06] bg-black/10 p-3">
+              <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold text-slate-200">{ticker}</p><p className="mt-1 text-[10px] text-slate-500">{row.metadata?.company ?? "Company"} · FY{row.metadata?.fiscal_year ?? "—"} · filed {row.metadata?.filed ?? "—"}</p></div><p className="text-sm font-semibold tabular-nums text-slate-100">{formatUsd(Number(row.value))}</p></div>
+            </div>)}
+            {!capexByTicker.size && <p className="rounded-xl border border-dashed border-white/10 p-5 text-xs text-slate-500">Company capex observations will appear after successful collection.</p>}
+          </div>
+          <p className="mt-4 text-[10px] leading-5 text-amber-200/70">Important: these are company-wide PP&E cash expenditures, not AI-only spending. They are infrastructure investment proxies and must not be presented as isolated AI capex.</p>
         </div>
       </section>
 
