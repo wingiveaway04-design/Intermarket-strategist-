@@ -360,6 +360,97 @@ async function ingestSecOperatingMetrics(
   return {received,written,errors};
 }
 
+// NVIDIA's furnished quarterly earnings release can precede or be absent from
+// the standard CompanyFacts feed. Use its SEC-filed EX-99.1 as a narrowly
+// scoped fallback for the two income-statement metrics when newer than XBRL.
+async function ingestNvdaQuarterlyOperatingFallback(
+  supabase: ReturnType<typeof createAdminClient>,
+  source: {id:string;name:string},
+  company: {ticker:string;name:string;cik:string},
+  facts: SecCompanyFacts,
+) {
+  if (company.ticker !== "NVDA") return {received:0,written:0,error:null as string|null};
+
+  const latestEndFor = (tag:string) => quarterlyFactsForTag(facts,tag)
+    .reduce((latest,item)=>item.end>latest?item.end:latest,"0000-00-00");
+  const latestKnownEnd = [
+    latestEndFor("Revenues"),
+    latestEndFor("RevenueFromContractWithCustomerExcludingAssessedTax"),
+    latestEndFor("ResearchAndDevelopmentExpense"),
+  ].reduce((latest,value)=>value>latest?value:latest,"0000-00-00");
+  if (latestKnownEnd === "0000-00-00") return {received:0,written:0,error:null as string|null};
+
+  const response = await fetch("https://data.sec.gov/submissions/CIK"+company.cik+".json",{
+    headers:{"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},cache:"no-store",signal:AbortSignal.timeout(15000),
+  });
+  if(!response.ok) throw new Error("SEC submissions returned HTTP "+response.status+" for NVIDIA operating fallback.");
+  const submissions = await response.json() as SecSubmissions;
+  const recent = submissions.filings?.recent;
+  if(!recent) throw new Error("SEC submissions response did not contain recent filing history.");
+  const filings = (recent.form??[]).map((form,index)=>({
+    form,filingDate:recent.filingDate?.[index]??"",accession:recent.accessionNumber?.[index]??"",
+  })).filter(row=>row.form==="8-K" && row.filingDate>=latestKnownEnd && /^\\d{10}-\\d{2}-\\d{6}$/.test(row.accession))
+    .sort((a,b)=>b.filingDate.localeCompare(a.filingDate));
+
+  for(const filing of filings.slice(0,8)){
+    const accessionPath=filing.accession.replace(/-/g,"");
+    const indexUrl="https://www.sec.gov/Archives/edgar/data/"+String(Number(company.cik))+"/"+accessionPath+"/index.json";
+    const indexResponse=await fetch(indexUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},cache:"no-store",signal:AbortSignal.timeout(10000)});
+    if(!indexResponse.ok)continue;
+    const indexData=await indexResponse.json() as {directory?:{item?:Array<{name?:string}>}};
+    const release=(indexData.directory?.item??[]).find(item=>/pr\\.htm$/i.test(item.name??""));
+    if(!release?.name)continue;
+    const filingUrl="https://www.sec.gov/Archives/edgar/data/"+String(Number(company.cik))+"/"+accessionPath+"/"+release.name;
+    const filingResponse=await fetch(filingUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"text/html,application/xhtml+xml"},cache:"no-store",signal:AbortSignal.timeout(15000)});
+    if(!filingResponse.ok)continue;
+    const html=await filingResponse.text();
+    const plain=htmlCellText(html.replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<style[\\s\\S]*?<\\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\\s+/g," "));
+    const dateMatch=plain.match(/quarter ended\\s+([A-Za-z]+\\s+\\d{1,2},\\s+\\d{4})/i);
+    if(!dateMatch)continue;
+    const endDate=new Date(dateMatch[1]+" UTC");
+    if(!Number.isFinite(endDate.getTime()))continue;
+    const periodEnd=endDate.toISOString().slice(0,10);
+    if(periodEnd<=latestKnownEnd)continue;
+    const periodStart=new Date(Date.parse(latestKnownEnd+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+    const duration=(Date.parse(periodEnd+"T00:00:00Z")-Date.parse(periodStart+"T00:00:00Z"))/86400000;
+    if(duration<70||duration>120)continue;
+    const revenueMatch=plain.match(/\\bRevenue\\s+\\$\\s*([\\d,]+)/i);
+    const rdMatch=plain.match(/\\bResearch and development\\s+([\\d,]+)/i);
+    if(!revenueMatch||!rdMatch)continue;
+    const fiscalMatch=plain.match(/third quarter fiscal\\s+(\\d{4})/i);
+    const fiscalYear=fiscalMatch?Number(fiscalMatch[1]):null;
+    const values=[
+      {key:"revenue",label:"Revenue",raw:revenueMatch[1],tag:"SEC 8-K EX-99.1 income statement"},
+      {key:"rd_expense",label:"Research and development expense",raw:rdMatch[1],tag:"SEC 8-K EX-99.1 income statement"},
+    ];
+    let written=0;
+    for(const metric of values){
+      const seriesId=await upsertSeries(supabase,{
+        series_key:"company_"+metric.key+"_quarterly_nvda_usd",
+        label:"Quarterly "+metric.label.toLowerCase()+" — NVIDIA (NVDA)",
+        category:"company_fundamentals",unit:"USD",frequency:"quarterly",
+        description:metric.key==="revenue"?"Reported company-wide revenue from an SEC-filed earnings release. Not AI-specific.":"Reported company-wide research and development expense from an SEC-filed earnings release. Not AI-specific.",
+        source_id:source.id,
+      });
+      const value=Number(metric.raw.replace(/,/g,""))*1000000;
+      const {error}=await supabase.from("ai_economy_observations").upsert({
+        series_id:seriesId,source_id:source.id,period_start:periodStart,period_end:periodEnd,
+        observed_at:new Date().toISOString(),value,unit:"USD",source_url:filingUrl,
+        source_label:"SEC Form 8-K Exhibit 99.1 — NVIDIA quarterly earnings release",
+        metadata:{company:company.name,ticker:company.ticker,form:"8-K EX-99.1",fiscal_year:fiscalYear,
+          fiscal_quarter:"Q3",filed:filing.filingDate,accession:filing.accession,
+          reported_value_millions:Number(metric.raw.replace(/,/g,"")),reported_unit:"USD millions",
+          source_method:"sec_8k_earnings_release_fallback",xbrl_tag:null,
+          methodology:"Parsed the current-quarter column from the SEC-filed NVIDIA earnings-release income statement. Converted USD millions to USD. Used only when this filing period is newer than standard SEC CompanyFacts coverage."}
+      },{onConflict:"series_id,source_id,period_start,source_url"});
+      if(error)throw new Error("Could not store NVIDIA "+metric.key+" fallback: "+error.message);
+      written++;
+    }
+    return {received:2,written,error:null as string|null};
+  }
+  return {received:0,written:0,error:null as string|null};
+}
+
 async function ingestSecQuarterlyCapex(supabase: ReturnType<typeof createAdminClient>, source: {id:string;name:string}, company: {ticker:string;name:string;cik:string}, facts: SecCompanyFacts) {
   const candidates = SEC_CAPEX_TAGS.map((tag,priority)=>({tag,priority,periods:quarterlyFactsForTag(facts,tag)})).filter(x=>x.periods.length);
   candidates.sort((a,b)=>b.periods[b.periods.length-1].end.localeCompare(a.periods[a.periods.length-1].end)||a.priority-b.priority);
@@ -544,6 +635,10 @@ async function ingestSecCapex(supabase: ReturnType<typeof createAdminClient>) {
         received += operatingMetrics.received;
         written += operatingMetrics.written;
         errors.push(...operatingMetrics.errors);
+        const nvdaOperatingFallback = await ingestNvdaQuarterlyOperatingFallback(supabase, source, company, facts);
+        received += nvdaOperatingFallback.received;
+        written += nvdaOperatingFallback.written;
+        if (nvdaOperatingFallback.error) errors.push("NVDA operating metrics: " + nvdaOperatingFallback.error);
         received += supplementalQuarterly.received;
         written += supplementalQuarterly.written;
         if (supplementalQuarterly.error) errors.push(`${company.ticker}: ${supplementalQuarterly.error}`);
