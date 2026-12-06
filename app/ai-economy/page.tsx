@@ -80,6 +80,23 @@ export default async function AiEconomyPage() {
     if(card.kind==="index")return (card.change>0?"+":"")+card.change.toFixed(2)+" pts vs prior week";
     const billions=card.change/1000;return (billions>0?"+":"")+billions.toFixed(1)+"B vs prior week";
   };
+  const macroValue = (key:string,index=0) => { const rows=fredByKey.get(key)??[]; const value=rows[index]?.value; return value===undefined?null:Number(value); };
+  const tenYear=macroValue("us_treasury_10y_yield_pct"), twoYear=macroValue("us_treasury_2y_yield_pct");
+  const realYield=macroValue("us_treasury_10y_real_yield_pct"), realYieldPrior=macroValue("us_treasury_10y_real_yield_pct",5);
+  const breakeven=macroValue("us_10y_breakeven_inflation_pct"), broadDollar=macroValue("us_nominal_broad_dollar_index");
+  const fedAssets=macroValue("federal_reserve_total_assets_usd_millions"), fedAssetsPrior=macroValue("federal_reserve_total_assets_usd_millions",1);
+  const curveSpread=tenYear!==null&&twoYear!==null?tenYear-twoYear:null;
+  const realYieldChange=realYield!==null&&realYieldPrior!==null?realYield-realYieldPrior:null;
+  const fedAssetsChange=fedAssets!==null&&fedAssetsPrior!==null?fedAssets-fedAssetsPrior:null;
+  const curveLabel=curveSpread===null?"Unavailable":(curveSpread>0?"+":"")+curveSpread.toFixed(2)+" pp";
+  const realYieldLabel=realYieldChange===null?"Change unavailable":(realYieldChange>0?"+":"")+(realYieldChange*100).toFixed(0)+" bp over comparison window";
+  const fedAssetsLabel=fedAssetsChange===null?"Change unavailable":(fedAssetsChange>0?"+":"")+(fedAssetsChange/1000).toFixed(1)+"B USD";
+  const macroReadings = [
+    {asset:"GOLD",title:"Real-rate pressure",value:realYield===null?"Unavailable":realYield.toFixed(2)+"%",detail:realYieldChange===null?"Real-yield change unavailable":realYieldChange>0?"Real yields have risen over the comparison window, a potential valuation headwind for non-yielding gold.":realYieldChange<0?"Real yields have eased over the comparison window, potentially reducing the opportunity cost of holding gold.":"Real yields are broadly unchanged.",status:realYieldChange===null?"Missing":realYieldChange>0?"Headwind":"Relief / neutral"},
+    {asset:"NASDAQ",title:"Discount-rate context",value:realYield===null?"Unavailable":realYield.toFixed(2)+"% real yield",detail:"Real yields help frame equity discount rates; earnings growth, guidance and valuation are still required.",status:realYield===null?"Missing":"Context only"},
+    {asset:"BITCOIN",title:"Rates and liquidity context",value:fedAssets===null?"Unavailable":"Fed assets "+(fedAssets/1_000_000).toFixed(2)+"T USD",detail:"Fed assets are only a domestic balance-sheet proxy. They do not measure global liquidity or determine Bitcoin direction.",status:fedAssets===null?"Missing":"Partial proxy"},
+    {asset:"DOLLAR",title:"Dollar and curve context",value:broadDollar===null?"Unavailable":"Broad index "+broadDollar.toFixed(1),detail:"The broad trade-weighted dollar proxy is not ICE DXY. Relative growth and policy-rate differentials remain missing.",status:broadDollar===null?"Missing":"Partial proxy"},
+  ];
   const etfObservationCount = etfTotalCount ?? etfData.length;
   const latestEtf = etfData[0];
   const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
@@ -151,6 +168,20 @@ export default async function AiEconomyPage() {
           </article>)}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-slate-500">Real yields and breakeven inflation are distinct measures. The broad dollar index is not ICE DXY. Fed total assets are a domestic balance-sheet indicator, not a complete global-liquidity measure. These are macro context, not standalone trade signals.</p>
+      </section>
+
+      <section className="mt-8 rounded-2xl border border-violet-200/[.14] bg-[#0d1b2c] p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.17em] text-violet-200/70">Macro intelligence layer · v1</p><h2 className="mt-1 text-xl font-semibold">Rates, curve & liquidity transmission</h2><p className="mt-2 max-w-3xl text-xs leading-6 text-slate-400">Rule-based interpretation of observed FRED inputs. These are conditional macro context, not forecasts or trade recommendations.</p></div><span className="rounded-full border border-violet-200/20 bg-violet-200/[.06] px-3 py-1.5 text-[9px] font-bold uppercase tracking-wide text-violet-100">Observed data · conditional reading</span></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">10Y − 2Y curve spread</p><p className="mt-3 text-2xl font-semibold tabular-nums">{curveLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Calculated from latest nominal Treasury yields. Positive = steeper/normal; negative = inverted.</p></article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Real-yield change</p><p className="mt-3 text-2xl font-semibold tabular-nums">{realYieldLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Latest versus approximately five observations earlier; higher real yields can tighten financial conditions.</p></article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Inflation compensation</p><p className="mt-3 text-2xl font-semibold tabular-nums">{breakeven===null?"Unavailable":breakeven.toFixed(2)+"%"}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">10-year breakeven is a market-based measure, not a pure forecast of future CPI.</p></article>
+          <article className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Fed balance-sheet change</p><p className="mt-3 text-2xl font-semibold tabular-nums">{fedAssetsLabel}</p><p className="mt-2 text-[10px] leading-5 text-slate-500">Weekly observation comparison. This is not a comprehensive global-liquidity measure.</p></article>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {macroReadings.map(item => <article key={item.asset} className="rounded-xl border border-white/[.07] bg-black/15 p-4"><p className="text-[10px] font-bold tracking-[.13em] text-violet-200">{item.asset} · MACRO LENS</p><p className="mt-3 text-sm font-semibold text-slate-100">{item.title}</p><p className="mt-2 text-lg font-semibold tabular-nums text-slate-100">{item.value}</p><p className="mt-2 text-[10px] leading-5 text-slate-400">{item.detail}</p><span className="mt-3 inline-flex rounded-full border border-white/[.08] bg-white/[.04] px-2 py-1 text-[9px] uppercase tracking-wide text-slate-300">{item.status}</span></article>)}
+        </div>
+        <p className="mt-4 text-[10px] leading-5 text-slate-500">Coverage gaps: global liquidity, U.S.-peer rate differentials, peer growth, official central-bank gold purchases, energy prices and semiconductor-cycle data are not yet integrated. Missing inputs are deliberately not inferred.</p>
       </section>
 
       <section className="mt-8">
