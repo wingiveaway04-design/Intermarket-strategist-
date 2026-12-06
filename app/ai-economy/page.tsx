@@ -55,58 +55,11 @@ export default async function AiEconomyPage() {
       .eq("series_id", item.id).order("period_start", { ascending: false }).limit(limit);
     return { item, rows: data ?? [] };
   }));
-  const fredRows = fredResults.flatMap(result => result.rows);
-  const fredByKey = new Map<string, any[]>();
-  for (const result of fredResults) fredByKey.set(result.item.series_key, result.rows);
   const macroDatasets = Object.fromEntries(fredResults.map(({item,rows}) => [item.series_key, {
     label: item.label, unit: item.unit,
     observations: rows.map(row => ({ date: row.period_start, value: Number(row.value) }))
       .filter(point => Number.isFinite(point.value)).sort((a,b) => a.date.localeCompare(b.date)),
   }]));
-  const macroDefinitions = [
-    { key:"us_treasury_10y_yield_pct",label:"U.S. 10-year yield",detail:"Nominal Treasury yield",kind:"rate" },
-    { key:"us_treasury_2y_yield_pct",label:"U.S. 2-year yield",detail:"Policy-sensitive Treasury yield",kind:"rate" },
-    { key:"us_treasury_10y_real_yield_pct",label:"10-year real yield",detail:"Inflation-indexed Treasury yield",kind:"rate" },
-    { key:"us_10y_breakeven_inflation_pct",label:"10-year breakeven",detail:"Market inflation compensation",kind:"rate" },
-    { key:"us_nominal_broad_dollar_index",label:"Broad dollar index",detail:"Federal Reserve trade-weighted proxy · not ICE DXY",kind:"index" },
-    { key:"federal_reserve_total_assets_usd_millions",label:"Fed total assets",detail:"Balance-sheet context · USD trillions",kind:"balance" },
-  ];
-  const macroCards = macroDefinitions.map(definition => {
-    const rows=fredByKey.get(definition.key)??[], latest=rows[0], reference=rows[definition.kind==="balance"?1:5]??rows[rows.length-1];
-    const value=latest?Number(latest.value):null, change=latest&&reference?value!-Number(reference.value):null;
-    const points=rows.slice(0,24).reverse().map(row=>Number(row.value)).filter(Number.isFinite);
-    const min=points.length?Math.min(...points):0,max=points.length?Math.max(...points):0;
-    return {...definition,latest,value,change,points,min,max};
-  });
-  const formatMacroValue=(card:typeof macroCards[number])=>{
-    if(card.value===null||!Number.isFinite(card.value))return "Awaiting data";
-    if(card.kind==="rate")return card.value.toFixed(2)+"%";
-    if(card.kind==="index")return card.value.toFixed(1);
-    return "$"+(card.value/1_000_000).toFixed(2)+"T";
-  };
-  const formatMacroChange=(card:typeof macroCards[number])=>{
-    if(card.change===null||!Number.isFinite(card.change))return "Change unavailable";
-    if(card.kind==="rate"){const bp=Math.round(card.change*100);return (bp>0?"+":"")+bp+" bp vs prior week";}
-    if(card.kind==="index")return (card.change>0?"+":"")+card.change.toFixed(2)+" pts vs prior week";
-    const billions=card.change/1000;return (billions>0?"+":"")+billions.toFixed(1)+"B vs prior week";
-  };
-  const macroValue = (key:string,index=0) => { const rows=fredByKey.get(key)??[]; const value=rows[index]?.value; return value===undefined?null:Number(value); };
-  const tenYear=macroValue("us_treasury_10y_yield_pct"), twoYear=macroValue("us_treasury_2y_yield_pct");
-  const realYield=macroValue("us_treasury_10y_real_yield_pct"), realYieldPrior=macroValue("us_treasury_10y_real_yield_pct",5);
-  const breakeven=macroValue("us_10y_breakeven_inflation_pct"), broadDollar=macroValue("us_nominal_broad_dollar_index");
-  const fedAssets=macroValue("federal_reserve_total_assets_usd_millions"), fedAssetsPrior=macroValue("federal_reserve_total_assets_usd_millions",1);
-  const curveSpread=tenYear!==null&&twoYear!==null?tenYear-twoYear:null;
-  const realYieldChange=realYield!==null&&realYieldPrior!==null?realYield-realYieldPrior:null;
-  const fedAssetsChange=fedAssets!==null&&fedAssetsPrior!==null?fedAssets-fedAssetsPrior:null;
-  const curveLabel=curveSpread===null?"Unavailable":(curveSpread>0?"+":"")+curveSpread.toFixed(2)+" pp";
-  const realYieldLabel=realYieldChange===null?"Change unavailable":(realYieldChange>0?"+":"")+(realYieldChange*100).toFixed(0)+" bp over comparison window";
-  const fedAssetsLabel=fedAssetsChange===null?"Change unavailable":(fedAssetsChange>0?"+":"")+(fedAssetsChange/1000).toFixed(1)+"B USD";
-  const macroReadings = [
-    {asset:"GOLD",title:"Real-rate pressure",value:realYield===null?"Unavailable":realYield.toFixed(2)+"%",detail:realYieldChange===null?"Real-yield change unavailable":realYieldChange>0?"Real yields have risen over the comparison window, a potential valuation headwind for non-yielding gold.":realYieldChange<0?"Real yields have eased over the comparison window, potentially reducing the opportunity cost of holding gold.":"Real yields are broadly unchanged.",status:realYieldChange===null?"Missing":realYieldChange>0?"Headwind":"Relief / neutral"},
-    {asset:"NASDAQ",title:"Discount-rate context",value:realYield===null?"Unavailable":realYield.toFixed(2)+"% real yield",detail:"Real yields help frame equity discount rates; earnings growth, guidance and valuation are still required.",status:realYield===null?"Missing":"Context only"},
-    {asset:"BITCOIN",title:"Rates and liquidity context",value:fedAssets===null?"Unavailable":"Fed assets "+(fedAssets/1_000_000).toFixed(2)+"T USD",detail:"Fed assets are only a domestic balance-sheet proxy. They do not measure global liquidity or determine Bitcoin direction.",status:fedAssets===null?"Missing":"Partial proxy"},
-    {asset:"DOLLAR",title:"Dollar and curve context",value:broadDollar===null?"Unavailable":"Broad index "+broadDollar.toFixed(1),detail:"The broad trade-weighted dollar proxy is not ICE DXY. Relative growth and policy-rate differentials remain missing.",status:broadDollar===null?"Missing":"Partial proxy"},
-  ];
   const etfObservationCount = etfTotalCount ?? etfData.length;
   const latestEtf = etfData[0];
   const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
