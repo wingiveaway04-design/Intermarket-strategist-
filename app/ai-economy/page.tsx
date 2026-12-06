@@ -32,6 +32,8 @@ export default async function AiEconomyPage() {
   const latestBrief = briefs?.[0];
   const etfSeries = series?.find(item => item.id && item.label.toLowerCase().includes("bitcoin etf aggregate net flows"));
   const capexSeries = series?.filter(item => item.category === "ai_capex" && item.frequency === "annual") ?? [];
+  const fredSeriesKeys = ["us_treasury_10y_yield_pct","us_treasury_2y_yield_pct","us_treasury_10y_real_yield_pct","us_10y_breakeven_inflation_pct","us_nominal_broad_dollar_index","federal_reserve_total_assets_usd_millions"];
+  const fredSeries = series?.filter(item => fredSeriesKeys.includes(item.series_key)) ?? [];
   const [{ data: etfRows, count: etfTotalCount }, { data: capexRows }] = await Promise.all([
     etfSeries
       ? supabase.from("ai_economy_observations")
@@ -46,6 +48,38 @@ export default async function AiEconomyPage() {
       : Promise.resolve({ data: [] as any[] }),
   ]);
   const etfData = etfRows ?? [];
+  const { data: fredRows } = fredSeries.length
+    ? await supabase.from("ai_economy_observations").select("series_id,period_start,value,unit").in("series_id", fredSeries.map(item => item.id)).order("period_start", { ascending: false }).limit(250)
+    : { data: [] as any[] };
+  const fredByKey = new Map<string, any[]>();
+  for (const item of fredSeries) fredByKey.set(item.series_key, (fredRows ?? []).filter(row => row.series_id === item.id));
+  const macroDefinitions = [
+    { key:"us_treasury_10y_yield_pct",label:"U.S. 10-year yield",detail:"Nominal Treasury yield",kind:"rate" },
+    { key:"us_treasury_2y_yield_pct",label:"U.S. 2-year yield",detail:"Policy-sensitive Treasury yield",kind:"rate" },
+    { key:"us_treasury_10y_real_yield_pct",label:"10-year real yield",detail:"Inflation-indexed Treasury yield",kind:"rate" },
+    { key:"us_10y_breakeven_inflation_pct",label:"10-year breakeven",detail:"Market inflation compensation",kind:"rate" },
+    { key:"us_nominal_broad_dollar_index",label:"Broad dollar index",detail:"Federal Reserve trade-weighted proxy · not ICE DXY",kind:"index" },
+    { key:"federal_reserve_total_assets_usd_millions",label:"Fed total assets",detail:"Balance-sheet context · USD trillions",kind:"balance" },
+  ];
+  const macroCards = macroDefinitions.map(definition => {
+    const rows=fredByKey.get(definition.key)??[], latest=rows[0], reference=rows[definition.kind==="balance"?1:5]??rows[rows.length-1];
+    const value=latest?Number(latest.value):null, change=latest&&reference?value!-Number(reference.value):null;
+    const points=rows.slice(0,24).reverse().map(row=>Number(row.value)).filter(Number.isFinite);
+    const min=points.length?Math.min(...points):0,max=points.length?Math.max(...points):0;
+    return {...definition,latest,value,change,points,min,max};
+  });
+  const formatMacroValue=(card:typeof macroCards[number])=>{
+    if(card.value===null||!Number.isFinite(card.value))return "Awaiting data";
+    if(card.kind==="rate")return card.value.toFixed(2)+"%";
+    if(card.kind==="index")return card.value.toFixed(1);
+    return "$"+(card.value/1_000_000).toFixed(2)+"T";
+  };
+  const formatMacroChange=(card:typeof macroCards[number])=>{
+    if(card.change===null||!Number.isFinite(card.change))return "Change unavailable";
+    if(card.kind==="rate"){const bp=Math.round(card.change*100);return (bp>0?"+":"")+bp+" bp vs prior week";}
+    if(card.kind==="index")return (card.change>0?"+":"")+card.change.toFixed(2)+" pts vs prior week";
+    const billions=card.change/1000;return (billions>0?"+":"")+billions.toFixed(1)+"B vs prior week";
+  };
   const etfObservationCount = etfTotalCount ?? etfData.length;
   const latestEtf = etfData[0];
   const flowTotal = (rows: typeof etfData) => rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
@@ -97,6 +131,26 @@ export default async function AiEconomyPage() {
           <p className="mt-3 text-2xl font-semibold text-slate-100">{value}</p>
           <p className="mt-1 text-xs text-slate-500">{note}</p>
         </div>)}
+      </section>
+
+      <section className="mt-8 rounded-2xl border border-cyan-200/[.14] bg-[#0d1b2c] p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div>
+          <p className="text-[10px] font-bold uppercase tracking-[.17em] text-cyan-200/70">Macro data foundation · FRED</p>
+          <h2 className="mt-1 text-xl font-semibold">U.S. rates, inflation & liquidity context</h2>
+          <p className="mt-2 max-w-3xl text-xs leading-6 text-slate-400">Verified FRED observations. Changes compare the latest observation with approximately five trading sessions earlier, or the prior weekly observation for Fed assets.</p>
+        </div><span className="rounded-full border border-emerald-300/20 bg-emerald-300/[.06] px-3 py-1.5 text-[9px] font-bold uppercase tracking-wide text-emerald-200">{fredRows?.length ? "FRED observations loaded" : "Awaiting FRED data"}</span></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {macroCards.map(card => <article key={card.key} className="rounded-xl border border-white/[.07] bg-black/15 p-4">
+            <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[.12em] text-slate-300">{card.label}</p><p className="mt-1 text-[10px] leading-4 text-slate-500">{card.detail}</p></div><span className="rounded-md border border-cyan-200/15 bg-cyan-200/[.05] px-2 py-1 text-[9px] text-cyan-100">FRED</span></div>
+            <p className="mt-4 text-2xl font-semibold tabular-nums text-slate-100">{formatMacroValue(card)}</p>
+            <p className={"mt-1 text-[10px] font-medium tabular-nums "+(card.change===null?"text-slate-500":card.change>0?"text-amber-200":card.change<0?"text-cyan-200":"text-slate-400")}>{formatMacroChange(card)}</p>
+            <div className="mt-4 flex h-10 items-end gap-[3px]" aria-label={card.label+" recent observation history"}>
+              {card.points.length?card.points.map((point,index)=>{const range=card.max-card.min;const height=range>0?18+((point-card.min)/range)*82:50;return <span key={index} className="min-w-0 flex-1 rounded-t-[2px] bg-cyan-200/50" style={{height:height+"%"}}/>;}):<span className="text-[10px] text-slate-600">No history available</span>}
+            </div>
+            <p className="mt-3 border-t border-white/[.06] pt-2 text-[9px] text-slate-500">Latest observation: {card.latest?.period_start??"Not available"}</p>
+          </article>)}
+        </div>
+        <p className="mt-4 text-[10px] leading-5 text-slate-500">Real yields and breakeven inflation are distinct measures. The broad dollar index is not ICE DXY. Fed total assets are a domestic balance-sheet indicator, not a complete global-liquidity measure. These are macro context, not standalone trade signals.</p>
       </section>
 
       <section className="mt-8">
