@@ -389,7 +389,7 @@ async function ingestNvdaQuarterlyOperatingFallback(
   if(!recent) throw new Error("SEC submissions response did not contain recent filing history.");
   const filings = (recent.form??[]).map((form,index)=>({
     form,filingDate:recent.filingDate?.[index]??"",accession:recent.accessionNumber?.[index]??"",
-  })).filter(row=>row.form==="8-K" && row.filingDate>=latestKnownEnd && /^\\d{10}-\\d{2}-\\d{6}$/.test(row.accession))
+  })).filter(row=>row.form==="8-K" && row.filingDate>=latestKnownEnd && /^\d{10}-\d{2}-\d{6}$/.test(row.accession))
     .sort((a,b)=>b.filingDate.localeCompare(a.filingDate));
 
   for(const filing of filings.slice(0,8)){
@@ -398,14 +398,14 @@ async function ingestNvdaQuarterlyOperatingFallback(
     const indexResponse=await fetch(indexUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"application/json"},cache:"no-store",signal:AbortSignal.timeout(10000)});
     if(!indexResponse.ok)continue;
     const indexData=await indexResponse.json() as {directory?:{item?:Array<{name?:string}>}};
-    const release=(indexData.directory?.item??[]).find(item=>/pr\\.htm$/i.test(item.name??""));
+    const release=(indexData.directory?.item??[]).find(item=>/pr\.htm$/i.test(item.name??""));
     if(!release?.name)continue;
     const filingUrl="https://www.sec.gov/Archives/edgar/data/"+String(Number(company.cik))+"/"+accessionPath+"/"+release.name;
     const filingResponse=await fetch(filingUrl,{headers:{"User-Agent":SEC_USER_AGENT,"Accept":"text/html,application/xhtml+xml"},cache:"no-store",signal:AbortSignal.timeout(15000)});
     if(!filingResponse.ok)continue;
     const html=await filingResponse.text();
-    const plain=htmlCellText(html.replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<style[\\s\\S]*?<\\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\\s+/g," "));
-    const dateMatch=plain.match(/quarter ended\\s+([A-Za-z]+\\s+\\d{1,2},\\s+\\d{4})/i);
+    const plain=htmlCellText(html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," "));
+    const dateMatch=plain.match(/quarter ended\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
     if(!dateMatch)continue;
     const endDate=new Date(dateMatch[1]+" UTC");
     if(!Number.isFinite(endDate.getTime()))continue;
@@ -414,10 +414,10 @@ async function ingestNvdaQuarterlyOperatingFallback(
     const periodStart=new Date(Date.parse(latestKnownEnd+"T00:00:00Z")+86400000).toISOString().slice(0,10);
     const duration=(Date.parse(periodEnd+"T00:00:00Z")-Date.parse(periodStart+"T00:00:00Z"))/86400000;
     if(duration<70||duration>120)continue;
-    const revenueMatch=plain.match(/\\bRevenue\\s+\\$\\s*([\\d,]+)/i);
-    const rdMatch=plain.match(/\\bResearch and development\\s+([\\d,]+)/i);
+    const revenueMatch=plain.match(/\bRevenue\s+\$\s*([\d,]+)/i);
+    const rdMatch=plain.match(/\bResearch and development\s+([\d,]+)/i);
     if(!revenueMatch||!rdMatch)continue;
-    const fiscalMatch=plain.match(/third quarter fiscal\\s+(\\d{4})/i);
+    const fiscalMatch=plain.match(/third quarter fiscal\s+(\d{4})/i);
     const fiscalYear=fiscalMatch?Number(fiscalMatch[1]):null;
     const values=[
       {key:"revenue",label:"Revenue",raw:revenueMatch[1],tag:"SEC 8-K EX-99.1 income statement"},
