@@ -47,17 +47,49 @@ function cleanText(html: string): string {
 }
 
 function discoverScheduledEvents(html: string, company: Company) {
-  if (company.ticker !== "MSFT") return [];
   const text = cleanText(html);
-  const datePattern = /\bQ([1-4])\s+((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2})\b/gi;
+  const month = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+  const date = "(" + month + "\\s+\\d{1,2},?\\s+20\\d{2})";
   const events = new Map<string, { fiscal_period: string; report_at: string }>();
-  for (const match of text.matchAll(datePattern)) {
-    const parsed = new Date(match[2] + " 12:00:00 UTC");
-    if (!Number.isFinite(parsed.getTime())) continue;
-    const fiscalYear = parsed.getUTCFullYear() + (parsed.getUTCMonth() >= 6 ? (company.fiscalYearOffset || 0) : 0);
-    const fiscalPeriod = "Q" + match[1] + " FY" + fiscalYear;
+  const add = (quarter: string, year: string, dateText: string) => {
+    const parsed = new Date(dateText + " 12:00:00 UTC");
+    if (!Number.isFinite(parsed.getTime())) return;
+    const fiscalPeriod = "Q" + quarter + " FY" + year;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
+  };
+
+  if (company.ticker === "MSFT") {
+    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+" + date, "gi");
+    for (const match of text.matchAll(pattern)) {
+      const parsed = new Date(match[2] + " 12:00:00 UTC");
+      if (!Number.isFinite(parsed.getTime())) continue;
+      const fiscalYear = parsed.getUTCFullYear() + (parsed.getUTCMonth() >= 6 ? (company.fiscalYearOffset || 0) : 0);
+      add(match[1], String(fiscalYear), match[2]);
+    }
   }
+
+  if (company.ticker === "AMZN") {
+    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Amazon\\\\.com, Inc\\\\. Earnings Conference Call\\\\s+" + date, "gi");
+    for (const match of text.matchAll(pattern)) add(match[1], match[2], match[3]);
+  }
+
+  if (company.ticker === "META") {
+    const pattern = new RegExp(date + "(?:\\\\s+\\\\d{1,2}:\\\\d{2}\\\\s+[AP]M\\\\s+PT)?\\\\s+Q([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call", "gi");
+    for (const match of text.matchAll(pattern)) add(match[2], match[3], match[1]);
+  }
+
+  if (company.ticker === "GOOGL") {
+    const afterTitle = new RegExp("\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call[^.]{0,90}?" + date, "gi");
+    const beforeTitle = new RegExp(date + "[^.]{0,90}?\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call", "gi");
+    for (const match of text.matchAll(afterTitle)) add(match[1], match[2], match[3]);
+    for (const match of text.matchAll(beforeTitle)) add(match[2], match[3], match[1]);
+  }
+
+  if (company.ticker === "NVDA") {
+    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+(?:FY|Fiscal)\\\\s*(20\\\\d{2})[^.]{0,100}?(?:Earnings|Financial Results)\\\\s+(?:Conference )?Call[^.]{0,100}?" + date, "gi");
+    for (const match of text.matchAll(pattern)) add(match[1], match[2], match[3]);
+  }
+
   return [...events.values()];
 }
 
