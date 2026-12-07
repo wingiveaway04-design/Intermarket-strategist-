@@ -89,7 +89,8 @@ function discoverScheduledEvents(html: string, company: Company) {
 }
 
 function xmlTag(block: string, tag: string): string {
-  const match = block.match(new RegExp(\`<\${tag}\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/\${tag}>\`, "i"));
+  const pattern = "<" + tag + "\\b[^>]*>([\\s\\S]*?)</" + tag + ">";
+  const match = block.match(new RegExp(pattern, "i"));
   if (!match) return "";
   return match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, " ")
@@ -110,7 +111,7 @@ function discoverRssEvents(xml: string, company: Company) {
     const block = item[1];
     const title = xmlTag(block, "title");
     const description = xmlTag(block, "description") || xmlTag(block, "content:encoded");
-    const combined = \`\${title} \${description}\`;
+    const combined = title + " " + description;
     if (!/earnings|financial results/i.test(combined)) continue;
     const dateMatch = combined.match(datePattern);
     if (!dateMatch) continue;
@@ -118,7 +119,7 @@ function discoverRssEvents(xml: string, company: Company) {
     if (!Number.isFinite(parsed.getTime())) continue;
     const period = quarterFromContext(combined, company, parsed);
     if (!period) continue;
-    const fiscalPeriod = \`Q\${period.quarter} FY\${period.year}\`;
+    const fiscalPeriod = "Q" + period.quarter + " FY" + period.year;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   }
   return [...events.values()];
