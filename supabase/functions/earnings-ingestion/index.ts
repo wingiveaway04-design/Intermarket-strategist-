@@ -145,10 +145,11 @@ function factEntries(
     if (!unit) continue;
     const entries = (units[unit] as SecFact[])
       .filter((item) => {
+        if (!item) return false;
         const filing = filingMetadata.get(item.accn);
-        return item && Number.isFinite(Number(item.val)) && item.filed && item.end &&
+        return Number.isFinite(Number(item.val)) && item.filed && item.end &&
           (item.form === "10-Q" || item.form === "10-K") && item.fy && item.fp &&
-          filing?.reportDate === item.end && filing.form === item.form;
+          !!filing && filing.reportDate === item.end && filing.form === item.form;
       });
     for (const item of entries) {
       const key = [item.accn, item.start || "", item.end].join("|");
