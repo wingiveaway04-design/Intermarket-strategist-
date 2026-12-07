@@ -249,7 +249,7 @@ async function fetchJson(url: string, headers: Record<string, string> = {}) {
 
 async function fetchCompanyIr(company: Company) {
   const response = await fetch(company.irUrl, {
-    headers: { "User-Agent": "AIS Earnings Intelligence/1.0 (abdulkadir.intermarket@gmail.com)", "Accept": "text/html,application/xhtml+xml" },
+    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error(`IR page returned HTTP ${response.status}`);
@@ -306,7 +306,7 @@ Deno.serve(async (req: Request) => {
       const scheduled = discoverScheduledEvents(irHtml, company);
       let feedStatus = "not configured";
       if (company.eventFeedUrl) {
-        const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "AIS Earnings Intelligence/1.0 (abdulkadir.intermarket@gmail.com)", "Accept": "application/rss+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(15000) });
+        const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "application/rss+xml, application/xml, text/xml", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(15000) });
         feedStatus = "HTTP " + feedResponse.status;
         if (feedResponse.ok) scheduled.push(...discoverRssEvents(await feedResponse.text(), company));
       }
