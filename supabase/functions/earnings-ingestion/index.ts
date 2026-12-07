@@ -367,7 +367,7 @@ Deno.serve(async (req: Request) => {
   let companiesChecked = 0;
   let eventsDiscovered = 0;
   let actualsUpdated = 0;
-  const sourceDiagnostics: Array<{ticker:string;ir_url:string;html_length:number;preview:string;earnings_snippets:string[];date_matches:number;feed_status:string;feed_titles:string[]}> = [];
+  const sourceDiagnostics: Array<{ticker:string;ir_url:string;html_length:number;preview:string;earnings_snippets:string[];date_matches:number;feed_status:string;feed_titles:string[];announcement_status:string;announcement_html_length:number;announcement_link_count:number;ir_news_link_count:number}> = [];
   const secDiagnostics: Array<{ticker:string;earnings_8k_count:number;sample_dates:string[]}> = [];
   const { data: previousSuccessfulRun } = await admin.from("earnings_ingestion_runs")
     .select("summary")
@@ -382,13 +382,25 @@ Deno.serve(async (req: Request) => {
     try {
       const irHtml = await fetchCompanyIr(company);
       const scheduled = discoverScheduledEvents(irHtml, company);
-      if (company.ticker === "GOOGL") scheduled.push(...await discoverAlphabetEvents(irHtml, company));
+      if (company.ticker === "GOOGL") {
+        announcementLinkCount = (irHtml.match(/news-details/gi) || []).length;
+        scheduled.push(...await discoverAlphabetEvents(irHtml, company));
+      }
       if (company.ticker === "AMZN" && company.announcementUrl) {
         const announcementResponse = await fetch(company.announcementUrl, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(15000) });
-        if (announcementResponse.ok) scheduled.push(...await discoverAmazonEvents(await announcementResponse.text(), company));
+        announcementStatus = "HTTP " + announcementResponse.status;
+        if (announcementResponse.ok) {
+          const announcementHtml = await announcementResponse.text();
+          announcementHtmlLength = announcementHtml.length;
+          announcementLinkCount = (announcementHtml.match(/to-webcast/gi) || []).length;
+          scheduled.push(...await discoverAmazonEvents(announcementHtml, company));
+        }
       }
       let feedStatus = "not configured";
       let feedTitles: string[] = [];
+      let announcementStatus = "not configured";
+      let announcementHtmlLength = 0;
+      let announcementLinkCount = 0;
       if (company.eventFeedUrl) {
         const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "application/rss+xml, application/xml, text/xml", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(15000) });
         feedStatus = "HTTP " + feedResponse.status;
@@ -398,7 +410,7 @@ Deno.serve(async (req: Request) => {
           scheduled.push(...discoverRssEvents(feedXml, company));
         }
       }
-      sourceDiagnostics.push({ ticker: company.ticker, ir_url: company.irUrl, html_length: irHtml.length, preview: cleanText(irHtml).slice(0, 220), earnings_snippets: earningsSnippets(cleanText(irHtml)), date_matches: scheduled.length, feed_status: feedStatus, feed_titles: feedTitles });
+      sourceDiagnostics.push({ ticker: company.ticker, ir_url: company.irUrl, html_length: irHtml.length, preview: cleanText(irHtml).slice(0, 220), earnings_snippets: earningsSnippets(cleanText(irHtml)), date_matches: scheduled.length, feed_status: feedStatus, feed_titles: feedTitles, announcement_status: announcementStatus, announcement_html_length: announcementHtmlLength, announcement_link_count: announcementLinkCount, ir_news_link_count: company.ticker === "GOOGL" ? announcementLinkCount : 0 });
       for (const event of scheduled) {
         const { data: existing } = await admin.from("earnings_events")
           .select("id,event_status,eps_actual,revenue_actual")
