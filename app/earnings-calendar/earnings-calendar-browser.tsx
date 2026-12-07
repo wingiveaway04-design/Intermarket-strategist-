@@ -24,7 +24,7 @@ const startWeek = (date:Date) => shiftDays(dayStart(date),-((date.getDay()+6)%7)
 const views = ["Month","Week","Agenda","Day"] as const;
 
 export default function EarningsCalendarBrowser({events}:{events:EarningsEvent[]}) {
-  const [view,setView] = useState<(typeof views)[number]>("Month");
+  const [view,setView] = useState<(typeof views)[number]>("Agenda");
   const [cursor,setCursor] = useState(()=>dayStart(new Date()));
   const [ticker,setTicker] = useState("ALL");
   const [selected,setSelected] = useState<string|null>(null);
@@ -34,7 +34,7 @@ export default function EarningsCalendarBrowser({events}:{events:EarningsEvent[]
   const byDay = useMemo(()=>{const map=new Map<string,EarningsEvent[]>();filtered.forEach(e=>{const k=keyFor(new Date(e.report_at));map.set(k,[...(map.get(k)||[]),e]);});return map;},[filtered]);
   const selectedEvent = filtered.find(e=>e.id===selected) || null;
   const nextEvent = filtered.find(e=>e.event_status==="scheduled" && new Date(e.report_at).getTime()>=now) || null;
-  const dateLabel = view==="Month" ? cursor.toLocaleDateString("en-US",{month:"long",year:"numeric"}) : view==="Week" ? `${wat(startWeek(cursor).toISOString(),{month:"short",day:"numeric"})} – ${wat(shiftDays(startWeek(cursor),6).toISOString(),{month:"short",day:"numeric",year:"numeric"})}` : view==="Day" ? wat(cursor.toISOString(),{weekday:"long",month:"long",day:"numeric",year:"numeric"}) : "Upcoming reports";
+  const dateLabel = view==="Month" ? cursor.toLocaleDateString("en-US",{month:"long",year:"numeric"}) : view==="Week" ? `${wat(startWeek(cursor).toISOString(),{month:"short",day:"numeric"})} – ${wat(shiftDays(startWeek(cursor),6).toISOString(),{month:"short",day:"numeric",year:"numeric"})}` : view==="Day" ? wat(cursor.toISOString(),{weekday:"long",month:"long",day:"numeric",year:"numeric"}) : "Recent & upcoming reports";
   const visibleDays = view==="Month" ? Array.from({length:42},(_,i)=>new Date(cursor.getFullYear(),cursor.getMonth(),1-((new Date(cursor.getFullYear(),cursor.getMonth(),1).getDay()+6)%7)+i)) : view==="Week" ? Array.from({length:7},(_,i)=>shiftDays(startWeek(cursor),i)) : view==="Day" ? [cursor] : [];
   const visibleEvents = view==="Agenda" ? filtered.filter(e=>new Date(e.report_at).getTime()>=now-90*86400000) : visibleDays.flatMap(d=>byDay.get(keyFor(d))||[]);
   const changePeriod = (direction:number) => setCursor(old=>view==="Month"?shiftMonths(old,direction):view==="Week"?shiftDays(old,direction*7):shiftDays(old,direction));
