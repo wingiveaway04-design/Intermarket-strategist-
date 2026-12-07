@@ -10,7 +10,7 @@ function decodeBase64Url(value: string) {
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
-export default function WebPushSubscription({ enabled }: { enabled: boolean }) {
+export default function WebPushSubscription({ enabled, onChange }: { enabled: boolean; onChange: (value: boolean) => void }) {
   const [active, setActive] = useState(enabled);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -57,6 +57,7 @@ export default function WebPushSubscription({ enabled }: { enabled: boolean }) {
         .upsert({ user_id: user.id, web_push_enabled: true, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
       if (preferenceError) throw preferenceError;
       setActive(true);
+      onChange(true);
       setMessage("Background push is enabled on this device.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not enable background push.");
@@ -78,6 +79,7 @@ export default function WebPushSubscription({ enabled }: { enabled: boolean }) {
         .upsert({ user_id: user.id, web_push_enabled: false, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
       if (error) throw error;
       setActive(false);
+      onChange(false);
       setMessage("Background push has been disabled on this device.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not disable background push.");
