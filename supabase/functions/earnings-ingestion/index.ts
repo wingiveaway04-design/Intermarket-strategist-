@@ -54,6 +54,7 @@ function discoverScheduledEvents(html: string, company: Company) {
   const add = (quarter: string, year: string, dateText: string) => {
     const parsed = new Date(dateText + " 12:00:00 UTC");
     if (!Number.isFinite(parsed.getTime())) return;
+    if (parsed.getUTCFullYear() < new Date().getUTCFullYear() - 3) return;
     const fiscalPeriod = "Q" + quarter + " FY" + year;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   };
