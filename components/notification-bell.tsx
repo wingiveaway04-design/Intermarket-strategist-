@@ -23,7 +23,7 @@ function playAlert() {
   } catch { /* Browser autoplay policy may block notification sounds. */ }
 }
 
-export default function NotificationBell() {
+export default function NotificationBell({ compact = false }: { compact?: boolean }) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     const supabase = createClient();
@@ -55,9 +55,9 @@ export default function NotificationBell() {
       }).subscribe();
     return () => { alive = false; void supabase.removeChannel(channel); };
   }, []);
-  return <Link href="/notifications" aria-label={count ? count + " unread notifications" : "Notifications"} className="relative inline-flex items-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/5">
+  return <Link href="/notifications" aria-label={count ? count + " unread notifications" : "Notifications"} className="relative inline-flex min-h-10 items-center rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/5">
     <span aria-hidden="true">🔔</span>
     {count > 0 && <span className="absolute -right-2 -top-2 grid h-5 min-w-5 place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">{count > 99 ? "99+" : count}</span>}
-    <span className="ml-2">Notifications</span>
+    {!compact && <span className="ml-2">Notifications</span>}
   </Link>;
 }
