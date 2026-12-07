@@ -161,177 +161,78 @@ async function discoverAlphabetEvents(indexHtml: string, company: Company): Prom
   return events;
 }
 
-async function discoverAmazonEvents(indexHtml: string, company: Company): Promise<ScheduledEvent[]> {
-  const links: string[] = [];
-  const anchors = indexHtml.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi);
-  for (const anchor of anchors) {
-    const href = anchor[1].replace(/&amp;/g, "&");
-    if (!/to-webcast/i.test(href)) continue;
-    const url = new URL(href, company.announcementUrl || company.irUrl).toString();
-    if (!links.includes(url)) links.push(url);
+async function discoverAmazonEvents(company: Company): Promise<ScheduledEvent[]> {
+  const now = new Date();
+  const currentQuarter = Math.floor(now.getUTCMonth() / 3) + 1;
+  const baseIndex = now.getUTCFullYear() * 4 + currentQuarter - 1;
+  const candidates: Array<{ quarter: number; fiscalYear: number; eventYear: number }> = [];
+  for (let offset = -3; offset <= 2; offset++) {
+    const index = baseIndex + offset;
+    const fiscalYear = Math.floor(index / 4);
+    const quarter = (index % 4) + 1;
+    candidates.push({ quarter, fiscalYear, eventYear: fiscalYear + (quarter === 4 ? 1 : 0) });
   }
-
-  const events: ScheduledEvent[] = [];
-  for (const url of links.slice(0, 20)) {
+  const results = await Promise.all(candidates.map(async ({ quarter, fiscalYear, eventYear }) => {
     try {
+      const path = "/events/event-details/" + eventYear + "/Q" + quarter + "-" + fiscalYear + "-Amazoncom-Inc-Earnings-Conference-Call/default.aspx";
+      const url = new URL(path, company.irUrl).toString();
       const response = await fetch(url, {
         headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(10000),
       });
-      if (!response.ok) continue;
+      if (!response.ok) return null;
       const text = cleanText(await response.text());
-      const title = text.match(/Amazon\.com to Webcast (First|Second|Third|Fourth) Quarter (20\d{2}) Financial Results Conference Call/i);
-      const callDate = text.match(/\bon\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},\s*20\d{2})/i);
-      if (!title || !callDate) continue;
-      const quarterMap: Record<string, string> = { first: "1", second: "2", third: "3", fourth: "4" };
-      const parsed = new Date(callDate[1] + " 12:00:00 UTC");
-      if (!Number.isFinite(parsed.getTime())) continue;
-      events.push({ fiscal_period: "Q" + quarterMap[title[1].toLowerCase()] + " FY" + title[2], report_at: parsed.toISOString(), source_url: url });
+      const title = text.match(new RegExp("\\\\bQ" + quarter + "\\\\s+" + fiscalYear + "\\\\s+Amazon\\\\.com, Inc\\\\. Earnings Conference Call", "i"));
+      const date = text.match(/\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
+      if (!title || !date) return null;
+      const parsed = new Date(date[0] + " 12:00:00 UTC");
+      if (!Number.isFinite(parsed.getTime())) return null;
+      return { fiscal_period: "Q" + quarter + " FY" + fiscalYear, report_at: parsed.toISOString(), source_url: url } as ScheduledEvent;
     } catch {
-      // Continue when one IR news article is unavailable.
+      return null;
     }
+  }));
+  return results.filter((event): event is ScheduledEvent => !!event);
+}
+
+async function discoverNvidiaEvents(company: Company): Promise<ScheduledEvent[]> {
+  const now = new Date();
+  const fiscalYear = now.getUTCMonth() === 0 ? now.getUTCFullYear() : now.getUTCFullYear() + 1;
+  const calendarQuarter = now.getUTCMonth() + 1;
+  const fiscalQuarter = calendarQuarter === 1 ? 4 : Math.ceil((calendarQuarter - 1) / 3);
+  const baseIndex = fiscalYear * 4 + fiscalQuarter - 1;
+  const candidates: Array<{ quarter: number; fiscalYear: number; eventYear: number }> = [];
+  for (let offset = -2; offset <= 2; offset++) {
+    const index = baseIndex + offset;
+    const year = Math.floor(index / 4);
+    const quarter = (index % 4) + 1;
+    candidates.push({ quarter, fiscalYear: year, eventYear: year - (quarter === 4 ? 0 : 1) });
   }
-  return events;
-}
-
-function xmlTag(block: string, tag: string): string {
-  const pattern = "<" + tag + "\\b[^>]*>([\\s\\S]*?)</" + tag + ">";
-  const match = block.match(new RegExp(pattern, "i"));
-  if (!match) return "";
-  return match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/\s+/g, " ").trim();
-}
-
-function discoverRssEvents(xml: string, company: Company) {
-  const events = new Map<string, ScheduledEvent>();
-  const items = [...xml.matchAll(/<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi)];
-  const month = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
-  const datePattern = new RegExp("(" + month + "\\s+\\d{1,2},?\\s+20\\d{2})", "i");
-  for (const item of items) {
-    const block = item[1];
-    const title = xmlTag(block, "title");
-    const description = xmlTag(block, "description") || xmlTag(block, "content:encoded") || xmlTag(block, "summary") || xmlTag(block, "content");
-    if (!/earnings call/i.test(title)) continue;
-    const dateMatch = description.match(datePattern);
-    if (!dateMatch) continue;
-    const combined = title + " " + description;
-    const sourceLink = xmlTag(block, "link");
-    const quarter = combined.match(/\bQ([1-4])\s+(?:FY|Fiscal)?\s*(20\d{2})\b/i);
-    if (!quarter) continue;
-    const parsed = new Date(dateMatch[1] + " 12:00:00 UTC");
-    if (!Number.isFinite(parsed.getTime()) || parsed.getUTCFullYear() < new Date().getUTCFullYear() - 3) continue;
-    const fiscalPeriod = "Q" + quarter[1] + " FY" + quarter[2];
-    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString(), source_url: sourceLink || company.eventFeedUrl || company.irUrl });
-  }
-  return [...events.values()];
-}
-
-function durationDays(fact: SecFact): number {
-  if (!fact.start || !fact.end) return 0;
-  return Math.round((Date.parse(fact.end) - Date.parse(fact.start)) / 86400000) + 1;
-}
-
-function factEntries(
-  facts: any,
-  tags: string[],
-  unitMatcher: (unit: string) => boolean,
-  filingMetadata: Map<string, { reportDate: string; form: string }>,
-): SecFact[] {
-  const gaap = facts?.facts?.["us-gaap"] ?? {};
-  const collected: SecFact[] = [];
-  const seen = new Set<string>();
-  for (const tag of tags) {
-    const units = gaap?.[tag]?.units ?? {};
-    const unit = Object.keys(units).find(unitMatcher);
-    if (!unit) continue;
-    const entries = (units[unit] as SecFact[])
-      .filter((item) => {
-        if (!item) return false;
-        const filing = filingMetadata.get(item.accn);
-        return Number.isFinite(Number(item.val)) && item.filed && item.end &&
-          (item.form === "10-Q" || item.form === "10-K") && item.fy && item.fp &&
-          !!filing && filing.reportDate === item.end && filing.form === item.form;
+  const ordinal = ["1st", "2nd", "3rd", "4th"];
+  const results = await Promise.all(candidates.map(async ({ quarter, fiscalYear, eventYear }) => {
+    try {
+      const path = "/events-and-presentations/events-and-presentations/event-details/" + eventYear + "/NVIDIA-" + ordinal[quarter - 1] + "-Quarter-FY" + String(fiscalYear).slice(-2) + "-Financial-Results/default.aspx";
+      const url = new URL(path, company.irUrl).toString();
+      const response = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
+        signal: AbortSignal.timeout(10000),
       });
-    for (const item of entries) {
-      const key = [item.accn, item.start || "", item.end].join("|");
-      if (!seen.has(key)) {
-        seen.add(key);
-        collected.push(item);
-      }
+      if (!response.ok) return null;
+      const text = cleanText(await response.text());
+      if (!new RegExp("NVIDIA\\\\s+" + ordinal[quarter - 1] + "\\\\s+Quarter\\\\s+FY" + String(fiscalYear).slice(-2) + "\\\\s+Financial Results", "i").test(text)) return null;
+      const date = text.match(/\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
+      if (!date) return null;
+      const parsed = new Date(date[0] + " 12:00:00 UTC");
+      if (!Number.isFinite(parsed.getTime())) return null;
+      return { fiscal_period: "Q" + quarter + " FY" + fiscalYear, report_at: parsed.toISOString(), source_url: url } as ScheduledEvent;
+    } catch {
+      return null;
     }
-  }
-  return collected;
+  }));
+  return results.filter((event): event is ScheduledEvent => !!event);
 }
 
-function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDate: string; form: string }>, releaseFilings: Array<{ filingDate: string; url: string }>) {
-  const revenueFacts = factEntries(
-    facts,
-    ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
-    (unit) => unit === "USD",
-    filingMetadata,
-  );
-  const epsFacts = factEntries(
-    facts,
-    ["EarningsPerShareDiluted"],
-    (unit) => /share/i.test(unit),
-    filingMetadata,
-  );
-  const byPeriod = new Map<string, { revenue?: SecFact; eps?: SecFact }>();
-  const add = (kind: "revenue" | "eps", item: SecFact) => {
-    const filing = filingMetadata.get(item.accn);
-    if (!filing || filing.reportDate !== item.end || filing.form !== item.form) return;
-    const days = durationDays(item);
-    let period = "";
-    if (item.fp === "FY" && days >= 300 && days <= 400) period = `FY${item.fy}`;
-    else if (/^Q[1-3]$/.test(item.fp) && days >= 65 && days <= 125) period = `${item.fp} FY${item.fy}`;
-    if (!period) return;
-    const existing = byPeriod.get(period) ?? {};
-    const current = existing[kind];
-    if (!current || item.filed > current.filed) existing[kind] = item;
-    byPeriod.set(period, existing);
-  };
-  revenueFacts.forEach((item) => add("revenue", item));
-  epsFacts.forEach((item) => add("eps", item));
-  return [...byPeriod.entries()]
-    .map(([fiscal_period, values]) => {
-      const periodEnd = values.revenue?.end || values.eps?.end || "";
-      const release = releaseFilings
-        .filter((item) => item.filingDate >= periodEnd && item.filingDate <= new Date(Date.parse(periodEnd + "T00:00:00Z") + 60 * 86400000).toISOString().slice(0, 10))
-        .sort((a, b) => a.filingDate.localeCompare(b.filingDate))[0];
-      return { fiscal_period, ...values, releaseDate: release?.filingDate || null, releaseUrl: release?.url || null };
-    })
-    .sort((a, b) => {
-      const af = a.revenue?.filed || a.eps?.filed || "";
-      const bf = b.revenue?.filed || b.eps?.filed || "";
-      return bf.localeCompare(af);
-    })
-    .slice(0, 12);
-}
 
-async function fetchJson(url: string, headers: Record<string, string> = {}) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": SEC_USER_AGENT, "Accept": "application/json, text/html;q=0.9, */*;q=0.8", ...headers },
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status} from ${new URL(url).hostname}`);
-  return response;
-}
-
-async function fetchCompanyIr(company: Company) {
-  const response = await fetch(company.irUrl, {
-    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`IR page returned HTTP ${response.status}`);
-  return await response.text();
-}
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -382,6 +283,8 @@ Deno.serve(async (req: Request) => {
     try {
       const irHtml = await fetchCompanyIr(company);
       const scheduled = discoverScheduledEvents(irHtml, company);
+      if (company.ticker === "AMZN") scheduled.push(...await discoverAmazonEvents(company));
+      if (company.ticker === "NVDA") scheduled.push(...await discoverNvidiaEvents(company));
       let announcementStatus = "not configured";
       let announcementHtmlLength = 0;
       let announcementLinkCount = 0;
@@ -534,7 +437,7 @@ Deno.serve(async (req: Request) => {
     secDiagnostics,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
-    schedule: "Microsoft official IR FAQ, Meta Investor Events RSS/page, Amazon official IR news releases, NVIDIA Events RSS, and Alphabet official earnings-date announcements are collected using company-specific adapters; unmatched sources remain blank.",
+    schedule: "Microsoft official IR FAQ, Meta Investor Events, Amazon event-detail records, and NVIDIA event-detail records are collected using company-specific adapters; Alphabet official news announcements are monitored where published; unmatched sources remain blank.",
     releaseDate: "SEC 8-K Item 2.02 filing dates are used as earnings-release dates where matched; otherwise the SEC 10-Q/10-K filing date is a clearly labelled proxy.",
   };
   const { error: finishError } = await admin.from("earnings_ingestion_runs").update({
