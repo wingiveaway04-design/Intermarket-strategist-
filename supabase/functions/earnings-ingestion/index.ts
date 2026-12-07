@@ -60,7 +60,7 @@ function discoverScheduledEvents(html: string, company: Company) {
   };
 
   if (company.ticker === "MSFT") {
-    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+" + date, "gi");
+    const pattern = new RegExp("\\bQ([1-4])\\s+" + date, "gi");
     for (const match of text.matchAll(pattern)) {
       const parsed = new Date(match[2] + " 12:00:00 UTC");
       if (!Number.isFinite(parsed.getTime())) continue;
@@ -70,24 +70,24 @@ function discoverScheduledEvents(html: string, company: Company) {
   }
 
   if (company.ticker === "AMZN") {
-    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Amazon\\\\.com, Inc\\\\. Earnings Conference Call\\\\s+" + date, "gi");
+    const pattern = new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Amazon\\.com, Inc\\. Earnings Conference Call\\s+" + date, "gi");
     for (const match of text.matchAll(pattern)) add(match[1], match[2], match[3]);
   }
 
   if (company.ticker === "META") {
-    const pattern = new RegExp(date + "(?:\\\\s+\\\\d{1,2}:\\\\d{2}\\\\s+[AP]M\\\\s+PT)?\\\\s+Q([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call", "gi");
+    const pattern = new RegExp(date + "(?:\\s+\\d{1,2}:\\d{2}\\s+[AP]M\\s+PT)?\\s+Q([1-4])\\s+(20\\d{2})\\s+Earnings Call", "gi");
     for (const match of text.matchAll(pattern)) add(match[2], match[3], match[1]);
   }
 
   if (company.ticker === "GOOGL") {
-    const afterTitle = new RegExp("\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call[^.]{0,90}?" + date, "gi");
-    const beforeTitle = new RegExp(date + "[^.]{0,90}?\\\\bQ([1-4])\\\\s+(20\\\\d{2})\\\\s+Earnings Call", "gi");
+    const afterTitle = new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Earnings Call[^.]{0,90}?" + date, "gi");
+    const beforeTitle = new RegExp(date + "[^.]{0,90}?\\bQ([1-4])\\s+(20\\d{2})\\s+Earnings Call", "gi");
     for (const match of text.matchAll(afterTitle)) add(match[1], match[2], match[3]);
     for (const match of text.matchAll(beforeTitle)) add(match[2], match[3], match[1]);
   }
 
   if (company.ticker === "NVDA") {
-    const pattern = new RegExp("\\\\bQ([1-4])\\\\s+(?:FY|Fiscal)\\\\s*(20\\\\d{2})[^.]{0,100}?(?:Earnings|Financial Results)\\\\s+(?:Conference )?Call[^.]{0,100}?" + date, "gi");
+    const pattern = new RegExp("\\bQ([1-4])\\s+(?:FY|Fiscal)\\s*(20\\d{2})[^.]{0,100}?(?:Earnings|Financial Results)\\s+(?:Conference )?Call[^.]{0,100}?" + date, "gi");
     for (const match of text.matchAll(pattern)) add(match[1], match[2], match[3]);
   }
 
@@ -234,7 +234,7 @@ Deno.serve(async (req: Request) => {
     .order("started_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 4;
+  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 5;
 
   for (const company of COMPANIES) {
     companiesChecked++;
@@ -358,7 +358,7 @@ Deno.serve(async (req: Request) => {
   const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
   const summary = {
     companies: COMPANIES.map((company) => company.ticker),
-    actualsVersion: 4,
+    actualsVersion: 5,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
     schedule: "Microsoft official IR FAQ date table is parsed directly; other company schedules remain unpopulated until a source-specific date parser is verified.",
