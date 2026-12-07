@@ -83,7 +83,7 @@ export default function NotificationPreferences({ initial }: { initial: Partial<
     <Toggle label="Notification sound" description="Play a short sound for new in-app notifications when the browser allows it." checked={prefs.sound_enabled} onChange={v => void save({ ...prefs, sound_enabled: v })} />
     <Toggle label="Browser notifications" description="Show system notifications while the AIS website is open. Requires browser permission." checked={prefs.browser_enabled} onChange={v => void setBrowser(v)} />
     <div className="mt-4 flex flex-wrap items-center gap-3"><button type="button" onClick={testSound} className="rounded-lg border border-cyan-200/20 bg-cyan-200/[.07] px-4 py-2.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-200/[.12]">Test sound</button><span className="text-xs text-slate-500">{saving ? "Saving…" : message || "Changes save automatically."}</span></div>
-    <WebPushSubscription enabled={prefs.web_push_enabled} />
+    <WebPushSubscription enabled={prefs.web_push_enabled} onChange={value => setPrefs(current => ({ ...current, web_push_enabled: value }))} />
     <p className="mt-4 text-[11px] leading-5 text-slate-500">Background push requires browser permission and a supported device/browser. Android Chrome may require adding AIS to your home screen.</p>
   </section>;
 }
