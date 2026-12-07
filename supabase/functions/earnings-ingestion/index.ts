@@ -47,6 +47,17 @@ function cleanText(html: string): string {
     .trim();
 }
 
+function earningsSnippets(text: string): string[] {
+  const snippets: string[] = [];
+  const pattern = /earnings/gi;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    snippets.push(text.slice(Math.max(0, index - 100), Math.min(text.length, index + 260)));
+    if (snippets.length >= 8) break;
+  }
+  return snippets;
+}
+
 function discoverScheduledEvents(html: string, company: Company) {
   const text = cleanText(html);
   const month = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
@@ -279,7 +290,7 @@ Deno.serve(async (req: Request) => {
   let companiesChecked = 0;
   let eventsDiscovered = 0;
   let actualsUpdated = 0;
-  const sourceDiagnostics: Array<{ticker:string;ir_url:string;html_length:number;preview:string;date_matches:number;feed_status:string}> = [];
+  const sourceDiagnostics: Array<{ticker:string;ir_url:string;html_length:number;preview:string;earnings_snippets:string[];date_matches:number;feed_status:string}> = [];
   const { data: previousSuccessfulRun } = await admin.from("earnings_ingestion_runs")
     .select("summary")
     .eq("status", "success")
@@ -299,7 +310,7 @@ Deno.serve(async (req: Request) => {
         feedStatus = "HTTP " + feedResponse.status;
         if (feedResponse.ok) scheduled.push(...discoverRssEvents(await feedResponse.text(), company));
       }
-      sourceDiagnostics.push({ ticker: company.ticker, ir_url: company.irUrl, html_length: irHtml.length, preview: cleanText(irHtml).slice(0, 220), date_matches: scheduled.length, feed_status: feedStatus });
+      sourceDiagnostics.push({ ticker: company.ticker, ir_url: company.irUrl, html_length: irHtml.length, preview: cleanText(irHtml).slice(0, 220), earnings_snippets: earningsSnippets(cleanText(irHtml)), date_matches: scheduled.length, feed_status: feedStatus });
       for (const event of scheduled) {
         const { data: existing } = await admin.from("earnings_events")
           .select("id,event_status,eps_actual,revenue_actual")
