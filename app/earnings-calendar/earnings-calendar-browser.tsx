@@ -15,7 +15,8 @@ const companies = [{ticker:"ALL",name:"All companies"},{ticker:"NVDA",name:"NVID
 const pad = (n:number) => String(n).padStart(2,"0");
 const keyFor = (date:Date) => new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
 const wat = (value:string, options:Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat("en-NG",{timeZone:"Africa/Lagos",...options}).format(new Date(value));
-const money = (value:number|null, digits=2) => value===null ? "—" : new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:digits}).format(value);\nconst revenue = (value:number|null) => value===null ? "—" : "$"+(value/1_000_000_000).toFixed(2)+"B";
+const money = (value:number|null, digits=2) => value===null ? "—" : new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:digits}).format(value);
+const revenue = (value:number|null) => value===null ? "—" : "$"+(value/1_000_000_000).toFixed(2)+"B";
 const dayStart = (date:Date) => new Date(date.getFullYear(),date.getMonth(),date.getDate());
 const shiftDays = (date:Date,n:number) => new Date(date.getFullYear(),date.getMonth(),date.getDate()+n);
 const shiftMonths = (date:Date,n:number) => new Date(date.getFullYear(),date.getMonth()+n,1);
