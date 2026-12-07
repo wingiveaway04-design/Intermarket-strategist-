@@ -5,6 +5,8 @@ type Company = {
   name: string;
   cik: string;
   irUrl: string;
+  eventFeedUrl?: string;
+  fiscalYearOffset?: number;
 };
 
 type SecFact = {
@@ -19,11 +21,11 @@ type SecFact = {
 };
 
 const COMPANIES: Company[] = [
-  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx" },
-  { ticker: "MSFT", name: "Microsoft", cik: "0000789019", irUrl: "https://www.microsoft.com/en-us/investor/faq" },
+  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx", eventFeedUrl: "https://investor.nvidia.com/rss/event.aspx" },
+  { ticker: "MSFT", name: "Microsoft", cik: "0000789019", irUrl: "https://www.microsoft.com/en-us/investor/faq", fiscalYearOffset: 1 },
   { ticker: "AMZN", name: "Amazon", cik: "0001018724", irUrl: "https://ir.aboutamazon.com/events/default.aspx" },
-  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/events/" },
-  { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx" },
+  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/" },
+  { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx?ShowEvents=PAST", eventFeedUrl: "https://investor.atmeta.com/rss/event.aspx" },
 ];
 
 const SEC_USER_AGENT = "Abdulkadir Intermarket Strategies/1.0 (abdulkadir.intermarket@gmail.com)";
@@ -65,10 +67,46 @@ function discoverScheduledEvents(html: string, company: Company) {
     const context = text.slice(Math.max(0, index - 260), Math.min(text.length, index + 260));
     if (!/earnings|financial results/i.test(context)) continue;
     if (!/earnings call|earnings conference call|earnings webcast|financial results call|earnings release/i.test(context)) continue;
-    const period = quarterFromContext(context);
-    if (!period) continue;
     const parsed = new Date(match[0] + " 12:00:00 UTC");
     if (!Number.isFinite(parsed.getTime())) continue;
+    const period = quarterFromContext(context, company, parsed);
+    if (!period) continue;
+    const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
+    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
+  }
+  return [...events.values()];
+}
+
+function xmlTag(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
+  if (!match) return "";
+  return match[1].replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\\s+/g, " ").trim();
+}
+
+function discoverRssEvents(xml: string, company: Company) {
+  const events = new Map<string, { fiscal_period: string; report_at: string }>();
+  const items = [...xml.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)];
+  const datePattern = /\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i;
+  for (const item of items) {
+    const block = item[1];
+    const title = xmlTag(block, "title");
+    const description = xmlTag(block, "description") || xmlTag(block, "content:encoded");
+    const combined = `${title} ${description}`;
+    if (!/earnings|financial results/i.test(combined)) continue;
+    const dateMatch = combined.match(datePattern);
+    if (!dateMatch) continue;
+    const parsed = new Date(dateMatch[0] + " 12:00:00 UTC");
+    if (!Number.isFinite(parsed.getTime())) continue;
+    const period = quarterFromContext(combined, company, parsed);
+    if (!period) continue;
     const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   }
@@ -189,13 +227,17 @@ Deno.serve(async (req: Request) => {
     .order("started_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 2;
+  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 3;
 
   for (const company of COMPANIES) {
     companiesChecked++;
     try {
       const irHtml = await fetchCompanyIr(company);
       const scheduled = discoverScheduledEvents(irHtml, company);
+      if (company.eventFeedUrl) {
+        const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "AIS Earnings Intelligence/1.0 (abdulkadir.intermarket@gmail.com)", "Accept": "application/rss+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(15000) });
+        if (feedResponse.ok) scheduled.push(...discoverRssEvents(await feedResponse.text(), company));
+      }
       for (const event of scheduled) {
         const { data: existing } = await admin.from("earnings_events")
           .select("id,event_status,eps_actual,revenue_actual")
@@ -277,11 +319,11 @@ Deno.serve(async (req: Request) => {
           fiscal_period: period.fiscal_period,
           report_at: existing?.report_at || new Date(`${filed}T12:00:00Z`).toISOString(),
           release_timing: "unknown",
-          event_status: revenue && eps ? "verified" : "released",
+          event_status: existing?.event_status === "verified" ? "verified" : "released",
           eps_actual: eps?.val ?? null,
           revenue_actual: revenue?.val ?? null,
           sec_filing_url: document,
-          release_url: document,
+          release_url: existing?.release_url ?? null,
           schedule_source_url: existing?.schedule_source_url || null,
           source_checked_at: new Date().toISOString(),
           analyst_summary: existing?.analyst_summary ?? null,
@@ -307,9 +349,9 @@ Deno.serve(async (req: Request) => {
   const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
   const summary = {
     companies: COMPANIES.map((company) => company.ticker),
-    actualsVersion: 2,
+    actualsVersion: 3,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
-    actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue.",
+    actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
     schedule: "Official investor-relations event pages; only explicitly identified earnings events are accepted.",
   };
   const { error: finishError } = await admin.from("earnings_ingestion_runs").update({
