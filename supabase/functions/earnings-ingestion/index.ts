@@ -127,7 +127,7 @@ async function discoverAlphabetEvents(indexHtml: string, company: Company): Prom
   const anchors = indexHtml.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi);
   for (const anchor of anchors) {
     const href = anchor[1].replace(/&amp;/g, "&");
-    if (!/\/news\/news-details\//i.test(href)) continue;
+    if (!/news-details/i.test(href)) continue;
     const url = new URL(href, company.irUrl).toString();
     if (!links.includes(url)) links.push(url);
   }
