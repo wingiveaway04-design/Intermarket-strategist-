@@ -182,8 +182,8 @@ async function discoverAmazonEvents(company: Company): Promise<ScheduledEvent[]>
       });
       if (!response.ok) return null;
       const text = cleanText(await response.text());
-      const title = text.match(new RegExp("\\\\bQ" + quarter + "\\\\s+" + fiscalYear + "\\\\s+Amazon\\\\.com, Inc\\\\. Earnings Conference Call", "i"));
-      const date = text.match(/\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
+      const title = text.match(new RegExp("\\bQ" + quarter + "\\s+" + fiscalYear + "\\s+Amazon\\.com, Inc\\\\. Earnings Conference Call", "i"));
+      const date = text.match(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
       if (!title || !date) return null;
       const parsed = new Date(date[0] + " 12:00:00 UTC");
       if (!Number.isFinite(parsed.getTime())) return null;
@@ -219,8 +219,8 @@ async function discoverNvidiaEvents(company: Company): Promise<ScheduledEvent[]>
       });
       if (!response.ok) return null;
       const text = cleanText(await response.text());
-      if (!new RegExp("NVIDIA\\\\s+" + ordinal[quarter - 1] + "\\\\s+Quarter\\\\s+FY" + String(fiscalYear).slice(-2) + "\\\\s+Financial Results", "i").test(text)) return null;
-      const date = text.match(/\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
+      if (!new RegExp("NVIDIA\\s+" + ordinal[quarter - 1] + "\\s+Quarter\\s+FY" + String(fiscalYear).slice(-2) + "\\\\s+Financial Results", "i").test(text)) return null;
+      const date = text.match(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i);
       if (!date) return null;
       const parsed = new Date(date[0] + " 12:00:00 UTC");
       if (!Number.isFinite(parsed.getTime())) return null;
