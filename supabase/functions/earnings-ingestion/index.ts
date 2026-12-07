@@ -291,13 +291,14 @@ Deno.serve(async (req: Request) => {
   let eventsDiscovered = 0;
   let actualsUpdated = 0;
   const sourceDiagnostics: Array<{ticker:string;ir_url:string;html_length:number;preview:string;earnings_snippets:string[];date_matches:number;feed_status:string}> = [];
+  const secDiagnostics: Array<{ticker:string;earnings_8k_count:number;sample_dates:string[]}> = [];
   const { data: previousSuccessfulRun } = await admin.from("earnings_ingestion_runs")
     .select("summary")
     .eq("status", "success")
     .order("started_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 6;
+  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 7;
 
   for (const company of COMPANIES) {
     companiesChecked++;
@@ -354,7 +355,8 @@ Deno.serve(async (req: Request) => {
         url: `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${accession.replace(/-/g, "")}/`,
         items: itemCodes[index] || "",
         form: forms[index],
-      })).filter((filing) => filing.form === "8-K" && filing.items.split(";").map((item) => item.trim()).includes("2.02") && filing.filingDate);
+      })).filter((filing) => filing.form === "8-K" && /\\b2\\.02\\b/.test(filing.items) && filing.filingDate);
+      secDiagnostics.push({ ticker: company.ticker, earnings_8k_count: releaseFilings.length, sample_dates: releaseFilings.slice(0, 3).map((filing) => filing.filingDate) });
       const filingMetadata = new Map<string, { reportDate: string; form: string }>();
       accessions.forEach((accession, index) => {
         if (reportDates[index] && (forms[index] === "10-Q" || forms[index] === "10-K")) {
@@ -428,8 +430,9 @@ Deno.serve(async (req: Request) => {
   const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
   const summary = {
     companies: COMPANIES.map((company) => company.ticker),
-    actualsVersion: 6,
+    actualsVersion: 7,
     sourceDiagnostics,
+    secDiagnostics,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
     schedule: "Microsoft official IR FAQ and Meta Investor Events records are parsed using explicit quarter-title/date pairs; other company schedules remain unpopulated until their source adapters are verified.",
