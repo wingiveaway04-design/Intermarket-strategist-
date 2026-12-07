@@ -15,6 +15,7 @@ type Observation = {
   id: string;
   series_id: string;
   period_start: string;
+  period_end: string;
   value: number | string;
   unit: string | null;
   source_label: string | null;
@@ -51,9 +52,14 @@ function money(value: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
 }
 
-function periodLabel(value: string) {
-  const date = new Date(`${value}T00:00:00Z`);
-  return date.toLocaleDateString("en-US", { year: "numeric", month: "short", timeZone: "UTC" });
+function periodLabel(periodStart: string, periodEnd: string, frequency: "quarterly" | "annual") {
+  const end = new Date(`${periodEnd}T00:00:00Z`);
+  const year = end.getUTCFullYear();
+  const month = end.getUTCMonth() + 1;
+  const endLabel = end.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  if (frequency === "annual") return `FY ${year} (ended ${endLabel})`;
+  const quarter = Math.ceil(month / 3);
+  return `Q${quarter} ${year} (ended ${endLabel})`;
 }
 
 export default function AiEconomyBrowser({
@@ -163,12 +169,12 @@ export default function AiEconomyBrowser({
               <path d={chart.path} fill="none" stroke="#67e8f9" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
               {chart.points.map((point) => (
                 <circle key={point.item.id} cx={point.x} cy={point.y} r="4.5" fill="#071525" stroke="#67e8f9" strokeWidth="2">
-                  <title>{periodLabel(point.item.period_start)}: {money(Number(point.item.value))}</title>
+                  <title>{periodLabel(point.item.period_start, point.item.period_end, frequency)}: {money(Number(point.item.value))}</title>
                 </circle>
               ))}
               {chart.points.length > 0 && <>
-                <text x="18" y="244" fill="#94a3b8" fontSize="10">{periodLabel(chart.points[0].item.period_start)}</text>
-                <text x="742" y="244" textAnchor="end" fill="#94a3b8" fontSize="10">{periodLabel(chart.points[chart.points.length - 1].item.period_start)}</text>
+                <text x="18" y="244" fill="#94a3b8" fontSize="10">{periodLabel(chart.points[0].item.period_start, chart.points[0].item.period_end, frequency)}</text>
+                <text x="742" y="244" textAnchor="end" fill="#94a3b8" fontSize="10">{periodLabel(chart.points[chart.points.length - 1].item.period_start, chart.points[chart.points.length - 1].item.period_end, frequency)}</text>
               </>}
             </svg>
           </div>
@@ -197,7 +203,7 @@ export default function AiEconomyBrowser({
               <tbody>
                 {[...values].reverse().map((item) => (
                   <tr key={item.id} className="border-t border-white/[.055] text-slate-300">
-                    <td className="whitespace-nowrap px-4 py-3">{periodLabel(item.period_start)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{periodLabel(item.period_start, item.period_end, frequency)}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-slate-100">{money(Number(item.value))}</td>
                     <td className="px-4 py-3 text-slate-500">{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer" className="hover:text-cyan-200">{item.source_label || "View source"} ↗</a> : item.source_label || "Source not recorded"}</td>
                   </tr>
@@ -207,7 +213,7 @@ export default function AiEconomyBrowser({
           </div>
         ) : <p className="px-4 py-6 text-xs text-slate-500">There are no reported observations for this selection yet.</p>}
       </div>
-      <p className="text-[10px] leading-5 text-slate-600">Company figures are reported financial data, not a direct measure of AI-only spending unless the source explicitly identifies them as such. Figures are shown in USD; check the linked source for reporting definitions and filing details.</p>
+      <p className="text-[10px] leading-5 text-slate-600">Capital expenditure shown here is company-reported total capex, not verified AI-only investment. Treat it as an infrastructure-investment proxy only when supported by company disclosures; do not interpret the full amount as AI spending. Figures are shown in USD, with the fiscal reporting period and source linked for verification.</p>
     </section>
   );
 }
