@@ -69,7 +69,6 @@ function discoverScheduledEvents(html: string, company: Company) {
     if (!period) continue;
     const parsed = new Date(match[0] + " 12:00:00 UTC");
     if (!Number.isFinite(parsed.getTime())) continue;
-    if (parsed.getTime() < Date.now() - 48 * 60 * 60 * 1000) continue;
     const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   }
@@ -95,7 +94,7 @@ function factEntries(facts: any, tags: string[], unitMatcher: (unit: string) => 
   return [];
 }
 
-function latestQuarterlyFacts(facts: any) {
+function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDate: string; form: string }>) {
   const revenueFacts = factEntries(
     facts,
     ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
@@ -108,6 +107,8 @@ function latestQuarterlyFacts(facts: any) {
   );
   const byPeriod = new Map<string, { revenue?: SecFact; eps?: SecFact }>();
   const add = (kind: "revenue" | "eps", item: SecFact) => {
+    const filing = filingMetadata.get(item.accn);
+    if (!filing || filing.reportDate !== item.end || filing.form !== item.form) return;
     const days = durationDays(item);
     let period = "";
     if (item.fp === "FY" && days >= 300 && days <= 400) period = `FY${item.fy}`;
@@ -182,6 +183,13 @@ Deno.serve(async (req: Request) => {
   let companiesChecked = 0;
   let eventsDiscovered = 0;
   let actualsUpdated = 0;
+  const { data: previousSuccessfulRun } = await admin.from("earnings_ingestion_runs")
+    .select("summary")
+    .eq("status", "success")
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 2;
 
   for (const company of COMPANIES) {
     companiesChecked++;
@@ -195,14 +203,13 @@ Deno.serve(async (req: Request) => {
           .eq("fiscal_period", event.fiscal_period)
           .maybeSingle();
 
-        if (existing?.event_status === "verified" || existing?.event_status === "released") continue;
         const payload = {
           ticker: company.ticker,
           company_name: company.name,
           fiscal_period: event.fiscal_period,
           report_at: event.report_at,
           release_timing: "unknown",
-          event_status: "scheduled",
+          event_status: existing?.event_status || "scheduled",
           schedule_source_url: company.irUrl,
           source_checked_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -224,6 +231,13 @@ Deno.serve(async (req: Request) => {
       const forms: string[] = recent?.form ?? [];
       const accessions: string[] = recent?.accessionNumber ?? [];
       const primaryDocs: string[] = recent?.primaryDocument ?? [];
+      const reportDates: string[] = recent?.reportDate ?? [];
+      const filingMetadata = new Map<string, { reportDate: string; form: string }>();
+      accessions.forEach((accession, index) => {
+        if (reportDates[index] && (forms[index] === "10-Q" || forms[index] === "10-K")) {
+          filingMetadata.set(accession, { reportDate: reportDates[index], form: forms[index] });
+        }
+      });
       const latestFilingIndex = forms.findIndex((form) => form === "10-Q" || form === "10-K");
       if (latestFilingIndex < 0) continue;
       const latestAccession = accessions[latestFilingIndex];
@@ -238,11 +252,11 @@ Deno.serve(async (req: Request) => {
         .limit(20);
       const knownAccessions = new Set((existingRows || []).map((row) => row.sec_filing_url?.match(/\/(\d{18})\//)?.[1]).filter(Boolean));
       const accessionDigits = latestAccession.replace(/-/g, "");
-      if (knownAccessions.has(accessionDigits)) continue;
+      if (knownAccessions.has(accessionDigits) && !refreshFactsForPeriodFix) continue;
 
       const factsResponse = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${company.cik}.json`);
       const facts = await factsResponse.json();
-      const periods = latestQuarterlyFacts(facts);
+      const periods = latestQuarterlyFacts(facts, filingMetadata);
       for (const period of periods) {
         const revenue = period.revenue;
         const eps = period.eps;
@@ -268,7 +282,7 @@ Deno.serve(async (req: Request) => {
           revenue_actual: revenue?.val ?? null,
           sec_filing_url: document,
           release_url: document,
-          schedule_source_url: existing?.schedule_source_url || company.irUrl,
+          schedule_source_url: existing?.schedule_source_url || null,
           source_checked_at: new Date().toISOString(),
           analyst_summary: existing?.analyst_summary ?? null,
           nasdaq_implication: existing?.nasdaq_implication ?? null,
@@ -293,6 +307,7 @@ Deno.serve(async (req: Request) => {
   const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
   const summary = {
     companies: COMPANIES.map((company) => company.ticker),
+    actualsVersion: 2,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue.",
     schedule: "Official investor-relations event pages; only explicitly identified earnings events are accepted.",
