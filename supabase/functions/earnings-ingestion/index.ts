@@ -211,23 +211,24 @@ function xmlTag(block: string, tag: string): string {
 
 function discoverRssEvents(xml: string, company: Company) {
   const events = new Map<string, ScheduledEvent>();
-  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
+  const items = [...xml.matchAll(/<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi)];
   const month = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
   const datePattern = new RegExp("(" + month + "\\s+\\d{1,2},?\\s+20\\d{2})", "i");
   for (const item of items) {
     const block = item[1];
     const title = xmlTag(block, "title");
-    const description = xmlTag(block, "description") || xmlTag(block, "content:encoded");
+    const description = xmlTag(block, "description") || xmlTag(block, "content:encoded") || xmlTag(block, "summary") || xmlTag(block, "content");
     if (!/earnings call/i.test(title)) continue;
     const dateMatch = description.match(datePattern);
     if (!dateMatch) continue;
     const combined = title + " " + description;
+    const sourceLink = xmlTag(block, "link");
     const quarter = combined.match(/\bQ([1-4])\s+(?:FY|Fiscal)?\s*(20\d{2})\b/i);
     if (!quarter) continue;
     const parsed = new Date(dateMatch[1] + " 12:00:00 UTC");
     if (!Number.isFinite(parsed.getTime()) || parsed.getUTCFullYear() < new Date().getUTCFullYear() - 3) continue;
     const fiscalPeriod = "Q" + quarter[1] + " FY" + quarter[2];
-    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
+    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString(), source_url: sourceLink || company.eventFeedUrl || company.irUrl });
   }
   return [...events.values()];
 }
@@ -393,7 +394,7 @@ Deno.serve(async (req: Request) => {
         feedStatus = "HTTP " + feedResponse.status;
         if (feedResponse.ok) {
           const feedXml = await feedResponse.text();
-          feedTitles = [...feedXml.matchAll(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/gi)].slice(0, 8).map((match) => cleanText(match[1]));
+          feedTitles = [...feedXml.matchAll(/<title\b[^>]*>([\s\S]*?)<\/title>/gi)].slice(0, 8).map((match) => cleanText(match[1]));
           scheduled.push(...discoverRssEvents(feedXml, company));
         }
       }
