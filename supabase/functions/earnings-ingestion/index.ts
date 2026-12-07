@@ -382,6 +382,9 @@ Deno.serve(async (req: Request) => {
     try {
       const irHtml = await fetchCompanyIr(company);
       const scheduled = discoverScheduledEvents(irHtml, company);
+      let announcementStatus = "not configured";
+      let announcementHtmlLength = 0;
+      let announcementLinkCount = 0;
       if (company.ticker === "GOOGL") {
         announcementLinkCount = (irHtml.match(/news-details/gi) || []).length;
         scheduled.push(...await discoverAlphabetEvents(irHtml, company));
@@ -398,9 +401,6 @@ Deno.serve(async (req: Request) => {
       }
       let feedStatus = "not configured";
       let feedTitles: string[] = [];
-      let announcementStatus = "not configured";
-      let announcementHtmlLength = 0;
-      let announcementLinkCount = 0;
       if (company.eventFeedUrl) {
         const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "application/rss+xml, application/xml, text/xml", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(15000) });
         feedStatus = "HTTP " + feedResponse.status;
