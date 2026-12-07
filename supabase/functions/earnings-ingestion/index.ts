@@ -47,15 +47,26 @@ function cleanText(html: string): string {
     .trim();
 }
 
-function quarterFromContext(context: string): { quarter: number; year: number } | null {
-  const numeric = context.match(/\bQ([1-4])\s*(?:FY\s*)?(20\d{2})\b/i);
-  if (numeric) return { quarter: Number(numeric[1]), year: Number(numeric[2]) };
-  const words = context.match(/\b(First|Second|Third|Fourth)\s+Quarter\s+(20\d{2})\b/i);
+function quarterFromContext(context: string, company: Company, reportDate: Date): { quarter: number; year: number } | null {
+  const qFirst = context.match(/\bQ([1-4])\s*(?:(?:FY|Fiscal)\s*)?(20\d{2}|\d{2})\b/i);
+  if (qFirst) {
+    const yearValue = Number(qFirst[2]);
+    return { quarter: Number(qFirst[1]), year: yearValue < 100 ? 2000 + yearValue : yearValue };
+  }
+  const fyFirst = context.match(/\b(?:FY|Fiscal)\s*(20\d{2}|\d{2})\s*Q([1-4])\b/i);
+  if (fyFirst) {
+    const yearValue = Number(fyFirst[1]);
+    return { quarter: Number(fyFirst[2]), year: yearValue < 100 ? 2000 + yearValue : yearValue };
+  }
+  const words = context.match(/\b(First|Second|Third|Fourth)\s+Quarter(?:\s+Fiscal)?\s+(20\d{2}|\d{2})\b/i);
   if (words) {
     const map: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4 };
-    return { quarter: map[words[1].toLowerCase()], year: Number(words[2]) };
+    const yearValue = Number(words[2]);
+    return { quarter: map[words[1].toLowerCase()], year: yearValue < 100 ? 2000 + yearValue : yearValue };
   }
-  return null;
+  const quarterOnly = context.match(/\bQ([1-4])\b/i);
+  if (!quarterOnly) return null;
+  return { quarter: Number(quarterOnly[1]), year: reportDate.getUTCFullYear() + (company.fiscalYearOffset || 0) };
 }
 
 function discoverScheduledEvents(html: string, company: Company) {
@@ -78,9 +89,9 @@ function discoverScheduledEvents(html: string, company: Company) {
 }
 
 function xmlTag(block: string, tag: string): string {
-  const match = block.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
+  const match = block.match(new RegExp(\`<\${tag}\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/\${tag}>\`, "i"));
   if (!match) return "";
-  return match[1].replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+  return match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -88,18 +99,18 @@ function xmlTag(block: string, tag: string): string {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
-    .replace(/\\s+/g, " ").trim();
+    .replace(/\s+/g, " ").trim();
 }
 
 function discoverRssEvents(xml: string, company: Company) {
   const events = new Map<string, { fiscal_period: string; report_at: string }>();
-  const items = [...xml.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)];
-  const datePattern = /\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},?\\s+20\\d{2}\\b/i;
+  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
+  const datePattern = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2}\b/i;
   for (const item of items) {
     const block = item[1];
     const title = xmlTag(block, "title");
     const description = xmlTag(block, "description") || xmlTag(block, "content:encoded");
-    const combined = `${title} ${description}`;
+    const combined = \`\${title} \${description}\`;
     if (!/earnings|financial results/i.test(combined)) continue;
     const dateMatch = combined.match(datePattern);
     if (!dateMatch) continue;
@@ -107,7 +118,7 @@ function discoverRssEvents(xml: string, company: Company) {
     if (!Number.isFinite(parsed.getTime())) continue;
     const period = quarterFromContext(combined, company, parsed);
     if (!period) continue;
-    const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
+    const fiscalPeriod = \`Q\${period.quarter} FY\${period.year}\`;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   }
   return [...events.values()];
