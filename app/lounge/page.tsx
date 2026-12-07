@@ -18,6 +18,7 @@ export default async function PremiumLoungePage(){
  const profileMap=new Map((profiles||[]).map(p=>[p.id,p]));
  const {data:readState}=await supabase.from("premium_chat_reads").select("last_read_at").eq("user_id",user.id).maybeSingle();
  const lastReadAt=readState?.last_read_at||rows?.[0]?.created_at||new Date(0).toISOString();
+ if(!readState){await supabase.from("premium_chat_reads").upsert({user_id:user.id,last_read_at:lastReadAt},{onConflict:"user_id",ignoreDuplicates:true});}
  const {count:unreadCount}=await supabase.from("premium_chat_messages").select("id",{count:"exact",head:true}).gt("created_at",lastReadAt).neq("user_id",user.id);
  const messages=await Promise.all([...(rows||[])].reverse().map(async m=>{
   let media_url:string|null=null;
