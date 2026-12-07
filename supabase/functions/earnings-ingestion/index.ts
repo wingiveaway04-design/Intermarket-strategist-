@@ -88,7 +88,7 @@ function discoverScheduledEvents(html: string, company: Company) {
 
   if (company.ticker === "META") {
     const patterns = [
-      new RegExp(date + "(?:\\s+\\d{1,2}:\\d{2}\\s+[AP]M\\s+PT)?\\s+Q([1-4])\\s+(20\\d{2})\\s+Earnings Call", "gi"),
+      new RegExp(date + "(?:\\s*[-–]\\s*\\d{1,2}:\\d{2}\\s+[AP]M\\s+(?:PST|PDT|PT))?\\s+Q([1-4])\\s+(20\\d{2})\\s+Earnings Call", "gi"),
       new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Earnings Call[^.]{0,45}?" + date, "gi"),
     ];
     for (const match of text.matchAll(patterns[0])) add(match[2], match[3], match[1]);
@@ -432,7 +432,7 @@ Deno.serve(async (req: Request) => {
     sourceDiagnostics,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
-    schedule: "Microsoft official IR FAQ date table is parsed directly; other company schedules remain unpopulated until a source-specific date parser is verified.",
+    schedule: "Microsoft official IR FAQ and Meta Investor Events records are parsed using explicit quarter-title/date pairs; other company schedules remain unpopulated until their source adapters are verified.",
     releaseDate: "SEC 8-K Item 2.02 filing dates are used as earnings-release dates where matched; otherwise the SEC 10-Q/10-K filing date is a clearly labelled proxy.",
   };
   const { error: finishError } = await admin.from("earnings_ingestion_runs").update({
