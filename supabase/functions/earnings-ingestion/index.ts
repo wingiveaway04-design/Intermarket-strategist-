@@ -355,7 +355,7 @@ Deno.serve(async (req: Request) => {
         url: `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${accession.replace(/-/g, "")}/`,
         items: itemCodes[index] || "",
         form: forms[index],
-      })).filter((filing) => filing.form === "8-K" && /\\b2\\.02\\b/.test(filing.items) && filing.filingDate);
+      })).filter((filing) => filing.form === "8-K" && filing.items.includes("2.02") && filing.filingDate);
       secDiagnostics.push({ ticker: company.ticker, earnings_8k_count: releaseFilings.length, sample_dates: releaseFilings.slice(0, 3).map((filing) => filing.filingDate) });
       const filingMetadata = new Map<string, { reportDate: string; form: string }>();
       accessions.forEach((accession, index) => {
