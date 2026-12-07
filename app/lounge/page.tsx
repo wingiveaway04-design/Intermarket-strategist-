@@ -16,6 +16,9 @@ export default async function PremiumLoungePage(){
  const {data:rows}=await supabase.from("premium_chat_messages").select("id,user_id,message_type,body,media_path,media_type,file_name,reply_to_id,mentioned_user_ids,is_pinned,pinned_at,created_at,edited_at").order("created_at",{ascending:false}).limit(150);
  const {data:profiles}=await supabase.from("profiles").select("id,username,display_name,avatar_path,role").order("username");
  const profileMap=new Map((profiles||[]).map(p=>[p.id,p]));
+ const {data:readState}=await supabase.from("premium_chat_reads").select("last_read_at").eq("user_id",user.id).maybeSingle();
+ const lastReadAt=readState?.last_read_at||new Date(0).toISOString();
+ const {count:unreadCount}=await supabase.from("premium_chat_messages").select("id",{count:"exact",head:true}).gt("created_at",lastReadAt).neq("user_id",user.id);
  const messages=await Promise.all([...(rows||[])].reverse().map(async m=>{
   let media_url:string|null=null;
   if(m.media_path){const {data}=await supabase.storage.from("premium-lounge").createSignedUrl(m.media_path,3600);media_url=data?.signedUrl||null;}
@@ -34,7 +37,7 @@ export default async function PremiumLoungePage(){
     </div>
     <span className="rounded-full border border-emerald-300/20 px-3 py-2 text-xs text-emerald-200">Premium members only</span>
    </header>
-   <PremiumLoungeChat initialMessages={messages} userId={user.id} isAdmin={isAdmin} members={(profiles||[]).map(p=>({id:p.id,username:p.username,display_name:p.display_name,role:p.role}))}/>
+   <PremiumLoungeChat initialMessages={messages} initialUnreadCount={unreadCount||0} initialLastReadAt={lastReadAt} userId={user.id} isAdmin={isAdmin} members={(profiles||[]).map(p=>({id:p.id,username:p.username,display_name:p.display_name,role:p.role}))}/>
   </div>
  </main>;
 }
