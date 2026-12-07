@@ -27,7 +27,7 @@ const COMPANIES: Company[] = [
   { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx", eventFeedUrl: "https://investor.nvidia.com/rss/event.aspx" },
   { ticker: "MSFT", name: "Microsoft", cik: "0000789019", irUrl: "https://www.microsoft.com/en-us/investor/faq", fiscalYearOffset: 1 },
   { ticker: "AMZN", name: "Amazon", cik: "0001018724", irUrl: "https://ir.aboutamazon.com/events/default.aspx", announcementUrl: "https://press.aboutamazon.com/press-release-archive" },
-  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/news/releases/2015/default.aspx" },
+  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/" },
   { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx?ShowEvents=PAST", eventFeedUrl: "https://investor.atmeta.com/rss/event.aspx" },
 ];
 
@@ -62,7 +62,7 @@ function earningsSnippets(text: string): string[] {
 }
 
 function discoverScheduledEvents(html: string, company: Company): ScheduledEvent[] {
-  const text = cleanText(html);
+  const text = cleanText(html) + " " + html.replace(/<[^>]*>/g, " ");
   const month = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
   const date = "(" + month + "\\s+\\d{1,2},?\\s+20\\d{2})";
   const events = new Map<string, ScheduledEvent>();
