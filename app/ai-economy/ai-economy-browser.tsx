@@ -52,6 +52,23 @@ function money(value: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
 }
 
+function readableSourceUrl(sourceUrl: string) {
+  try {
+    const url = new URL(sourceUrl);
+    if (url.hostname === "data.sec.gov" && url.pathname.includes("/api/xbrl/companyfacts/")) {
+      const cik = url.pathname.match(/CIK(\\d+)\\.json$/i)?.[1];
+      if (cik) return `https://www.sec.gov/edgar/browse/?CIK=${Number(cik)}&owner=exclude`;
+    }
+    if (url.hostname === "fred.stlouisfed.org" && url.pathname.endsWith("/graph/fredgraph.csv")) {
+      const seriesId = url.searchParams.get("id");
+      if (seriesId) return `https://fred.stlouisfed.org/series/${encodeURIComponent(seriesId)}`;
+    }
+  } catch {
+    // Keep the original source URL if it cannot be safely interpreted.
+  }
+  return sourceUrl;
+}
+
 function periodLabel(periodStart: string, periodEnd: string, frequency: "quarterly" | "annual") {
   const end = new Date(`${periodEnd}T00:00:00Z`);
   const year = end.getUTCFullYear();
@@ -205,7 +222,7 @@ export default function AiEconomyBrowser({
                   <tr key={item.id} className="border-t border-white/[.055] text-slate-300">
                     <td className="whitespace-nowrap px-4 py-3">{periodLabel(item.period_start, item.period_end, frequency)}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-slate-100">{money(Number(item.value))}</td>
-                    <td className="px-4 py-3 text-slate-500">{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer" className="hover:text-cyan-200">{item.source_label || "View source"} ↗</a> : item.source_label || "Source not recorded"}</td>
+                    <td className="px-4 py-3 text-slate-500">{item.source_url ? <a href={readableSourceUrl(item.source_url)} target="_blank" rel="noreferrer" className="hover:text-cyan-200">{item.source_label || "View source"} ↗</a> : item.source_label || "Source not recorded"}</td>
                   </tr>
                 ))}
               </tbody>
