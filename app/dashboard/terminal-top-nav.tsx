@@ -49,7 +49,9 @@ export default function TerminalTopNav({ isPremium, isAdmin }: { isPremium: bool
             </span>
           </Link>
 
-          <button
+          <div className="flex shrink-0 items-center gap-2">
+            <NotificationBell compact />
+            <button
             type="button"
             aria-expanded={open}
             aria-controls="terminal-navigation-panel"
@@ -60,7 +62,8 @@ export default function TerminalTopNav({ isPremium, isAdmin }: { isPremium: bool
               {open ? <path d="m5 5 10 10M15 5 5 15" /> : <path d="M3 5h14M3 10h14M3 15h14" />}
             </svg>
             {open ? "Close navigation" : "Terminal Navigation"}
-          </button>
+            </button>
+          </div>
         </div>
 
         {open && (
@@ -103,10 +106,6 @@ export default function TerminalTopNav({ isPremium, isAdmin }: { isPremium: bool
                 {isAdmin && <Link href="/admin" onClick={() => setOpen(false)} className="rounded-lg border border-cyan-200/15 px-3 py-2 text-[10px] font-medium text-cyan-100 hover:bg-cyan-200/[.06]">Admin workspace</Link>}
                 <Link href="/profile" onClick={() => setOpen(false)} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 hover:bg-white/[.05]">Profile</Link>
                 <Link href="/settings" onClick={() => setOpen(false)} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 hover:bg-white/[.05]">Settings</Link>
-                <div className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-[10px] text-slate-300">
-                  <NotificationBell />
-                  <span>Notifications</span>
-                </div>
                 <form action="/auth/signout" method="post">
                   <button className="rounded-lg border border-rose-200/15 px-3 py-2 text-[10px] font-medium text-rose-100 transition hover:bg-rose-200/[.06]">Sign out</button>
                 </form>
