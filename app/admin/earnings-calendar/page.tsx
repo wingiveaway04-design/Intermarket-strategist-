@@ -10,7 +10,7 @@ export default async function AdminEarningsCalendarPage() {
   if (profile?.role !== "admin") redirect("/dashboard");
   const [{ data: events }, { data: runs }] = await Promise.all([
     supabase.from("earnings_events").select("*").order("report_at", { ascending: true }).limit(300),
-    supabase.from("earnings_ingestion_runs").select("id,status,started_at,finished_at,companies_checked,events_discovered,actuals_updated,errors").order("started_at", { ascending: false }).limit(5),
+    supabase.from("earnings_ingestion_runs").select("id,status,started_at,finished_at,companies_checked,events_discovered,actuals_updated,errors,summary").order("started_at", { ascending: false }).limit(5),
   ]);
   return <EarningsCalendarManager initialEvents={events ?? []} initialRuns={runs ?? []} />;
 }
