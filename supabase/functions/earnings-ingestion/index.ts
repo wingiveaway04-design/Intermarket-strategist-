@@ -71,7 +71,7 @@ function discoverScheduledEvents(html: string, company: Company) {
   }
 
   if (company.ticker === "AMZN") {
-    const pattern = new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Amazon\\\\.com, Inc\\\\. Earnings Conference Call\\\\s+" + date, "gi");
+    const pattern = new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Amazon\\.com, Inc\\. Earnings Conference Call\\s+" + date, "gi");
     for (const match of text.matchAll(pattern)) add(match[1], match[2], match[3]);
   }
 
@@ -88,9 +88,11 @@ function discoverScheduledEvents(html: string, company: Company) {
     const patterns = [
       new RegExp("\\bQ([1-4])\\s+(20\\d{2})\\s+Earnings Call[^.]{0,90}?" + date, "gi"),
       new RegExp(date + "[^.]{0,90}?\\bQ([1-4])\\s+(20\\d{2})\\s+Earnings Call", "gi"),
+      new RegExp("\\b(20\\d{2})\\s+Q([1-4])\\s+Earnings Call[^.]{0,90}?" + date, "gi"),
     ];
     for (const match of text.matchAll(patterns[0])) add(match[1], match[2], match[3]);
     for (const match of text.matchAll(patterns[1])) add(match[2], match[3], match[1]);
+    for (const match of text.matchAll(patterns[2])) add(match[2], match[1], match[3]);
   }
 
   if (company.ticker === "NVDA") {
