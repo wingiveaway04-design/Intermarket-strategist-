@@ -130,18 +130,35 @@ function durationDays(fact: SecFact): number {
   return Math.round((Date.parse(fact.end) - Date.parse(fact.start)) / 86400000) + 1;
 }
 
-function factEntries(facts: any, tags: string[], unitMatcher: (unit: string) => boolean): SecFact[] {
+function factEntries(
+  facts: any,
+  tags: string[],
+  unitMatcher: (unit: string) => boolean,
+  filingMetadata: Map<string, { reportDate: string; form: string }>,
+): SecFact[] {
   const gaap = facts?.facts?.["us-gaap"] ?? {};
+  const collected: SecFact[] = [];
+  const seen = new Set<string>();
   for (const tag of tags) {
     const units = gaap?.[tag]?.units ?? {};
     const unit = Object.keys(units).find(unitMatcher);
     if (!unit) continue;
     const entries = (units[unit] as SecFact[])
-      .filter((item) => item && Number.isFinite(Number(item.val)) && item.filed && item.end &&
-        (item.form === "10-Q" || item.form === "10-K") && item.fy && item.fp);
-    if (entries.length) return entries;
+      .filter((item) => {
+        const filing = filingMetadata.get(item.accn);
+        return item && Number.isFinite(Number(item.val)) && item.filed && item.end &&
+          (item.form === "10-Q" || item.form === "10-K") && item.fy && item.fp &&
+          filing?.reportDate === item.end && filing.form === item.form;
+      });
+    for (const item of entries) {
+      const key = [item.accn, item.start || "", item.end].join("|");
+      if (!seen.has(key)) {
+        seen.add(key);
+        collected.push(item);
+      }
+    }
   }
-  return [];
+  return collected;
 }
 
 function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDate: string; form: string }>) {
@@ -149,11 +166,13 @@ function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDa
     facts,
     ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
     (unit) => unit === "USD",
+    filingMetadata,
   );
   const epsFacts = factEntries(
     facts,
     ["EarningsPerShareDiluted"],
     (unit) => /share/i.test(unit),
+    filingMetadata,
   );
   const byPeriod = new Map<string, { revenue?: SecFact; eps?: SecFact }>();
   const add = (kind: "revenue" | "eps", item: SecFact) => {
