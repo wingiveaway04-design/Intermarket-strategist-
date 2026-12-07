@@ -20,6 +20,7 @@ const sections = [
       ["News & Macro", "/news-trading", "News trading outlook and macro context"],
       ["Macro Event Radar", "/macro-radar", "Economic releases and event scenarios"],
       ["Research", "/analysis", "Market analysis and research publications"],
+      ["AI Economy", "/ai-economy", "AI investment and company fundamentals"],
       ["COT Reports", "/cot-reports", "Weekly positioning and COT intelligence"],
     ],
   },
