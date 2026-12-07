@@ -5,7 +5,6 @@ type Company = {
   name: string;
   cik: string;
   irUrl: string;
-  eventFeedUrl?: string;
   fiscalYearOffset?: number;
 };
 
@@ -21,11 +20,11 @@ type SecFact = {
 };
 
 const COMPANIES: Company[] = [
-  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx", eventFeedUrl: "https://investor.nvidia.com/rss/event.aspx" },
+  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx" },
   { ticker: "MSFT", name: "Microsoft", cik: "0000789019", irUrl: "https://www.microsoft.com/en-us/investor/faq", fiscalYearOffset: 1 },
   { ticker: "AMZN", name: "Amazon", cik: "0001018724", irUrl: "https://ir.aboutamazon.com/events/default.aspx" },
   { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/" },
-  { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx?ShowEvents=PAST", eventFeedUrl: "https://investor.atmeta.com/rss/event.aspx" },
+  { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx?ShowEvents=PAST" },
 ];
 
 const SEC_USER_AGENT = "Abdulkadir Intermarket Strategies/1.0 (abdulkadir.intermarket@gmail.com)";
@@ -47,79 +46,16 @@ function cleanText(html: string): string {
     .trim();
 }
 
-function quarterFromContext(context: string, company: Company, reportDate: Date): { quarter: number; year: number } | null {
-  const qFirst = context.match(/\bQ([1-4])\s*(?:(?:FY|Fiscal)\s*)?(20\d{2}|\d{2})\b/i);
-  if (qFirst) {
-    const yearValue = Number(qFirst[2]);
-    return { quarter: Number(qFirst[1]), year: yearValue < 100 ? 2000 + yearValue : yearValue };
-  }
-  const fyFirst = context.match(/\b(?:FY|Fiscal)\s*(20\d{2}|\d{2})\s*Q([1-4])\b/i);
-  if (fyFirst) {
-    const yearValue = Number(fyFirst[1]);
-    return { quarter: Number(fyFirst[2]), year: yearValue < 100 ? 2000 + yearValue : yearValue };
-  }
-  const words = context.match(/\b(First|Second|Third|Fourth)\s+Quarter(?:\s+Fiscal)?\s+(20\d{2}|\d{2})\b/i);
-  if (words) {
-    const map: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4 };
-    const yearValue = Number(words[2]);
-    return { quarter: map[words[1].toLowerCase()], year: yearValue < 100 ? 2000 + yearValue : yearValue };
-  }
-  const quarterOnly = context.match(/\bQ([1-4])\b/i);
-  if (!quarterOnly) return null;
-  return { quarter: Number(quarterOnly[1]), year: reportDate.getUTCFullYear() + (company.fiscalYearOffset || 0) };
-}
-
 function discoverScheduledEvents(html: string, company: Company) {
+  if (company.ticker !== "MSFT") return [];
   const text = cleanText(html);
-  const datePattern = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2}\b/gi;
+  const datePattern = /\bQ([1-4])\s+((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2})\b/gi;
   const events = new Map<string, { fiscal_period: string; report_at: string }>();
   for (const match of text.matchAll(datePattern)) {
-    const index = match.index ?? 0;
-    const context = text.slice(Math.max(0, index - 260), Math.min(text.length, index + 260));
-    if (!/earnings|financial results/i.test(context)) continue;
-    if (!/earnings call|earnings conference call|earnings webcast|financial results call|earnings release/i.test(context)) continue;
-    const parsed = new Date(match[0] + " 12:00:00 UTC");
+    const parsed = new Date(match[2] + " 12:00:00 UTC");
     if (!Number.isFinite(parsed.getTime())) continue;
-    const period = quarterFromContext(context, company, parsed);
-    if (!period) continue;
-    const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
-    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
-  }
-  return [...events.values()];
-}
-
-function xmlTag(block: string, tag: string): string {
-  const pattern = "<" + tag + "\\b[^>]*>([\\s\\S]*?)</" + tag + ">";
-  const match = block.match(new RegExp(pattern, "i"));
-  if (!match) return "";
-  return match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/\s+/g, " ").trim();
-}
-
-function discoverRssEvents(xml: string, company: Company) {
-  const events = new Map<string, { fiscal_period: string; report_at: string }>();
-  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
-  const datePattern = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2}\b/i;
-  for (const item of items) {
-    const block = item[1];
-    const title = xmlTag(block, "title");
-    const description = xmlTag(block, "description") || xmlTag(block, "content:encoded");
-    const combined = title + " " + description;
-    if (!/earnings|financial results/i.test(combined)) continue;
-    const dateMatch = combined.match(datePattern);
-    if (!dateMatch) continue;
-    const parsed = new Date(dateMatch[0] + " 12:00:00 UTC");
-    if (!Number.isFinite(parsed.getTime())) continue;
-    const period = quarterFromContext(combined, company, parsed);
-    if (!period) continue;
-    const fiscalPeriod = "Q" + period.quarter + " FY" + period.year;
+    const fiscalYear = parsed.getUTCFullYear() + (parsed.getUTCMonth() >= 6 ? (company.fiscalYearOffset || 0) : 0);
+    const fiscalPeriod = "Q" + match[1] + " FY" + fiscalYear;
     events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
   }
   return [...events.values()];
@@ -162,7 +98,7 @@ function factEntries(
   return collected;
 }
 
-function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDate: string; form: string }>) {
+function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDate: string; form: string }>, releaseFilings: Array<{ filingDate: string; url: string }>) {
   const revenueFacts = factEntries(
     facts,
     ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
@@ -192,7 +128,13 @@ function latestQuarterlyFacts(facts: any, filingMetadata: Map<string, { reportDa
   revenueFacts.forEach((item) => add("revenue", item));
   epsFacts.forEach((item) => add("eps", item));
   return [...byPeriod.entries()]
-    .map(([fiscal_period, values]) => ({ fiscal_period, ...values }))
+    .map(([fiscal_period, values]) => {
+      const periodEnd = values.revenue?.end || values.eps?.end || "";
+      const release = releaseFilings
+        .filter((item) => item.filingDate >= periodEnd && item.filingDate <= new Date(Date.parse(periodEnd + "T00:00:00Z") + 60 * 86400000).toISOString().slice(0, 10))
+        .sort((a, b) => a.filingDate.localeCompare(b.filingDate))[0];
+      return { fiscal_period, ...values, releaseDate: release?.filingDate || null, releaseUrl: release?.url || null };
+    })
     .sort((a, b) => {
       const af = a.revenue?.filed || a.eps?.filed || "";
       const bf = b.revenue?.filed || b.eps?.filed || "";
@@ -259,17 +201,13 @@ Deno.serve(async (req: Request) => {
     .order("started_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 3;
+  const refreshFactsForPeriodFix = previousSuccessfulRun?.summary?.actualsVersion !== 4;
 
   for (const company of COMPANIES) {
     companiesChecked++;
     try {
       const irHtml = await fetchCompanyIr(company);
       const scheduled = discoverScheduledEvents(irHtml, company);
-      if (company.eventFeedUrl) {
-        const feedResponse = await fetch(company.eventFeedUrl, { headers: { "User-Agent": "AIS Earnings Intelligence/1.0 (abdulkadir.intermarket@gmail.com)", "Accept": "application/rss+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(15000) });
-        if (feedResponse.ok) scheduled.push(...discoverRssEvents(await feedResponse.text(), company));
-      }
       for (const event of scheduled) {
         const { data: existing } = await admin.from("earnings_events")
           .select("id,event_status,eps_actual,revenue_actual")
@@ -306,6 +244,14 @@ Deno.serve(async (req: Request) => {
       const accessions: string[] = recent?.accessionNumber ?? [];
       const primaryDocs: string[] = recent?.primaryDocument ?? [];
       const reportDates: string[] = recent?.reportDate ?? [];
+      const filingDates: string[] = recent?.filingDate ?? [];
+      const itemCodes: string[] = recent?.items ?? [];
+      const releaseFilings = accessions.map((accession, index) => ({
+        filingDate: filingDates[index] || "",
+        url: `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${accession.replace(/-/g, "")}/`,
+        items: itemCodes[index] || "",
+        form: forms[index],
+      })).filter((filing) => filing.form === "8-K" && filing.items.split(";").map((item) => item.trim()).includes("2.02") && filing.filingDate);
       const filingMetadata = new Map<string, { reportDate: string; form: string }>();
       accessions.forEach((accession, index) => {
         if (reportDates[index] && (forms[index] === "10-Q" || forms[index] === "10-K")) {
@@ -330,7 +276,7 @@ Deno.serve(async (req: Request) => {
 
       const factsResponse = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${company.cik}.json`);
       const facts = await factsResponse.json();
-      const periods = latestQuarterlyFacts(facts, filingMetadata);
+      const periods = latestQuarterlyFacts(facts, filingMetadata, releaseFilings);
       for (const period of periods) {
         const revenue = period.revenue;
         const eps = period.eps;
@@ -349,13 +295,13 @@ Deno.serve(async (req: Request) => {
           ticker: company.ticker,
           company_name: company.name,
           fiscal_period: period.fiscal_period,
-          report_at: existing?.report_at || new Date(`${filed}T12:00:00Z`).toISOString(),
+          report_at: existing?.schedule_source_url ? existing.report_at : new Date(`${period.releaseDate || filed}T12:00:00Z`).toISOString(),
           release_timing: "unknown",
           event_status: existing?.event_status === "verified" ? "verified" : "released",
           eps_actual: eps?.val ?? null,
           revenue_actual: revenue?.val ?? null,
           sec_filing_url: document,
-          release_url: existing?.release_url ?? null,
+          release_url: period.releaseUrl || existing?.release_url || null,
           schedule_source_url: existing?.schedule_source_url || null,
           source_checked_at: new Date().toISOString(),
           analyst_summary: existing?.analyst_summary ?? null,
@@ -381,10 +327,11 @@ Deno.serve(async (req: Request) => {
   const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
   const summary = {
     companies: COMPANIES.map((company) => company.ticker),
-    actualsVersion: 3,
+    actualsVersion: 4,
     consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
     actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue. Results remain Released until an independent company-release cross-check is available.",
-    schedule: "Official investor-relations event pages; only explicitly identified earnings events are accepted.",
+    schedule: "Microsoft official IR FAQ date table is parsed directly; other company schedules remain unpopulated until a source-specific date parser is verified.",
+    releaseDate: "SEC 8-K Item 2.02 filing dates are used as earnings-release dates where matched; otherwise the SEC 10-Q/10-K filing date is a clearly labelled proxy.",
   };
   const { error: finishError } = await admin.from("earnings_ingestion_runs").update({
     status,
