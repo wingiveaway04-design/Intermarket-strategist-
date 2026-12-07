@@ -1,0 +1,312 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+type Company = {
+  ticker: string;
+  name: string;
+  cik: string;
+  irUrl: string;
+};
+
+type SecFact = {
+  val: number;
+  start?: string;
+  end: string;
+  filed: string;
+  accn: string;
+  form: string;
+  fy?: number;
+  fp?: string;
+};
+
+const COMPANIES: Company[] = [
+  { ticker: "NVDA", name: "NVIDIA", cik: "0001045810", irUrl: "https://investor.nvidia.com/events-and-presentations/events-and-presentations/default.aspx" },
+  { ticker: "MSFT", name: "Microsoft", cik: "0000789019", irUrl: "https://www.microsoft.com/en-us/investor/faq" },
+  { ticker: "AMZN", name: "Amazon", cik: "0001018724", irUrl: "https://ir.aboutamazon.com/events/default.aspx" },
+  { ticker: "GOOGL", name: "Alphabet", cik: "0001652044", irUrl: "https://abc.xyz/investor/events/" },
+  { ticker: "META", name: "Meta", cik: "0001326801", irUrl: "https://investor.atmeta.com/investor-events/default.aspx" },
+];
+
+const SEC_USER_AGENT = "Abdulkadir Intermarket Strategies/1.0 (abdulkadir.intermarket@gmail.com)";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+});
+
+function cleanText(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function quarterFromContext(context: string): { quarter: number; year: number } | null {
+  const numeric = context.match(/\bQ([1-4])\s*(?:FY\s*)?(20\d{2})\b/i);
+  if (numeric) return { quarter: Number(numeric[1]), year: Number(numeric[2]) };
+  const words = context.match(/\b(First|Second|Third|Fourth)\s+Quarter\s+(20\d{2})\b/i);
+  if (words) {
+    const map: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4 };
+    return { quarter: map[words[1].toLowerCase()], year: Number(words[2]) };
+  }
+  return null;
+}
+
+function discoverScheduledEvents(html: string, company: Company) {
+  const text = cleanText(html);
+  const datePattern = /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2}\b/gi;
+  const events = new Map<string, { fiscal_period: string; report_at: string }>();
+  for (const match of text.matchAll(datePattern)) {
+    const index = match.index ?? 0;
+    const context = text.slice(Math.max(0, index - 260), Math.min(text.length, index + 260));
+    if (!/earnings|financial results/i.test(context)) continue;
+    if (!/earnings call|earnings conference call|earnings webcast|financial results call|earnings release/i.test(context)) continue;
+    const period = quarterFromContext(context);
+    if (!period) continue;
+    const parsed = new Date(match[0] + " 12:00:00 UTC");
+    if (!Number.isFinite(parsed.getTime())) continue;
+    if (parsed.getTime() < Date.now() - 48 * 60 * 60 * 1000) continue;
+    const fiscalPeriod = `Q${period.quarter} FY${period.year}`;
+    events.set(fiscalPeriod, { fiscal_period: fiscalPeriod, report_at: parsed.toISOString() });
+  }
+  return [...events.values()];
+}
+
+function durationDays(fact: SecFact): number {
+  if (!fact.start || !fact.end) return 0;
+  return Math.round((Date.parse(fact.end) - Date.parse(fact.start)) / 86400000) + 1;
+}
+
+function factEntries(facts: any, tags: string[], unitMatcher: (unit: string) => boolean): SecFact[] {
+  const gaap = facts?.facts?.["us-gaap"] ?? {};
+  for (const tag of tags) {
+    const units = gaap?.[tag]?.units ?? {};
+    const unit = Object.keys(units).find(unitMatcher);
+    if (!unit) continue;
+    const entries = (units[unit] as SecFact[])
+      .filter((item) => item && Number.isFinite(Number(item.val)) && item.filed && item.end &&
+        (item.form === "10-Q" || item.form === "10-K") && item.fy && item.fp);
+    if (entries.length) return entries;
+  }
+  return [];
+}
+
+function latestQuarterlyFacts(facts: any) {
+  const revenueFacts = factEntries(
+    facts,
+    ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"],
+    (unit) => unit === "USD",
+  );
+  const epsFacts = factEntries(
+    facts,
+    ["EarningsPerShareDiluted"],
+    (unit) => /share/i.test(unit),
+  );
+  const byPeriod = new Map<string, { revenue?: SecFact; eps?: SecFact }>();
+  const add = (kind: "revenue" | "eps", item: SecFact) => {
+    const days = durationDays(item);
+    let period = "";
+    if (item.fp === "FY" && days >= 300 && days <= 400) period = `FY${item.fy}`;
+    else if (/^Q[1-3]$/.test(item.fp) && days >= 65 && days <= 125) period = `${item.fp} FY${item.fy}`;
+    if (!period) return;
+    const existing = byPeriod.get(period) ?? {};
+    const current = existing[kind];
+    if (!current || item.filed > current.filed) existing[kind] = item;
+    byPeriod.set(period, existing);
+  };
+  revenueFacts.forEach((item) => add("revenue", item));
+  epsFacts.forEach((item) => add("eps", item));
+  return [...byPeriod.entries()]
+    .map(([fiscal_period, values]) => ({ fiscal_period, ...values }))
+    .sort((a, b) => {
+      const af = a.revenue?.filed || a.eps?.filed || "";
+      const bf = b.revenue?.filed || b.eps?.filed || "";
+      return bf.localeCompare(af);
+    })
+    .slice(0, 12);
+}
+
+async function fetchJson(url: string, headers: Record<string, string> = {}) {
+  const response = await fetch(url, {
+    headers: { "User-Agent": SEC_USER_AGENT, "Accept": "application/json, text/html;q=0.9, */*;q=0.8", ...headers },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status} from ${new URL(url).hostname}`);
+  return response;
+}
+
+async function fetchCompanyIr(company: Company) {
+  const response = await fetch(company.irUrl, {
+    headers: { "User-Agent": "AIS Earnings Intelligence/1.0 (abdulkadir.intermarket@gmail.com)", "Accept": "text/html,application/xhtml+xml" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`IR page returned HTTP ${response.status}`);
+  return await response.text();
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const url = Deno.env.get("SUPABASE_URL");
+  let serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!serviceKey) {
+    try {
+      const keys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}") as Record<string, string>;
+      serviceKey = keys.default || Object.values(keys)[0] || null;
+    } catch { serviceKey = null; }
+  }
+  if (!url || !serviceKey) return json({ error: "Supabase service credentials are unavailable" }, 503);
+
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const suppliedToken = req.headers.get("x-ais-cron-token") || "";
+  const { data: authorized, error: authError } = await admin.rpc("verify_earnings_cron_token", { candidate_token: suppliedToken });
+  if (authError || authorized !== true) return json({ error: "Unauthorized scheduled ingestion" }, 401);
+
+  let trigger = "scheduled";
+  try {
+    const body = await req.json();
+    if (body?.trigger === "manual") trigger = "manual";
+  } catch { /* An empty body is acceptable for scheduled runs. */ }
+
+  const { data: run, error: runError } = await admin.from("earnings_ingestion_runs")
+    .insert({ trigger_type: trigger, status: "running" })
+    .select("id")
+    .single();
+  if (runError || !run) return json({ error: "Could not create ingestion run" }, 500);
+
+  const errors: Array<{ ticker: string; source: string; message: string }> = [];
+  let companiesChecked = 0;
+  let eventsDiscovered = 0;
+  let actualsUpdated = 0;
+
+  for (const company of COMPANIES) {
+    companiesChecked++;
+    try {
+      const irHtml = await fetchCompanyIr(company);
+      const scheduled = discoverScheduledEvents(irHtml, company);
+      for (const event of scheduled) {
+        const { data: existing } = await admin.from("earnings_events")
+          .select("id,event_status,eps_actual,revenue_actual")
+          .eq("ticker", company.ticker)
+          .eq("fiscal_period", event.fiscal_period)
+          .maybeSingle();
+
+        if (existing?.event_status === "verified" || existing?.event_status === "released") continue;
+        const payload = {
+          ticker: company.ticker,
+          company_name: company.name,
+          fiscal_period: event.fiscal_period,
+          report_at: event.report_at,
+          release_timing: "unknown",
+          event_status: "scheduled",
+          schedule_source_url: company.irUrl,
+          source_checked_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        const write = existing
+          ? await admin.from("earnings_events").update(payload).eq("id", existing.id)
+          : await admin.from("earnings_events").insert(payload);
+        if (write.error) throw new Error(`Schedule upsert: ${write.error.message}`);
+        eventsDiscovered++;
+      }
+    } catch (error) {
+      errors.push({ ticker: company.ticker, source: "company-ir", message: error instanceof Error ? error.message : "Unknown IR error" });
+    }
+
+    try {
+      const submissionsResponse = await fetchJson(`https://data.sec.gov/submissions/CIK${company.cik}.json`);
+      const submissions = await submissionsResponse.json();
+      const recent = submissions?.filings?.recent;
+      const forms: string[] = recent?.form ?? [];
+      const accessions: string[] = recent?.accessionNumber ?? [];
+      const primaryDocs: string[] = recent?.primaryDocument ?? [];
+      const latestFilingIndex = forms.findIndex((form) => form === "10-Q" || form === "10-K");
+      if (latestFilingIndex < 0) continue;
+      const latestAccession = accessions[latestFilingIndex];
+      const latestDoc = primaryDocs[latestFilingIndex] || "";
+      const latestFilingUrl = `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${latestAccession.replace(/-/g, "")}/${latestDoc}`;
+
+      const { data: existingRows } = await admin.from("earnings_events")
+        .select("sec_filing_url")
+        .eq("ticker", company.ticker)
+        .not("sec_filing_url", "is", null)
+        .order("source_checked_at", { ascending: false })
+        .limit(20);
+      const knownAccessions = new Set((existingRows || []).map((row) => row.sec_filing_url?.match(/\/(\d{18})\//)?.[1]).filter(Boolean));
+      const accessionDigits = latestAccession.replace(/-/g, "");
+      if (knownAccessions.has(accessionDigits)) continue;
+
+      const factsResponse = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${company.cik}.json`);
+      const facts = await factsResponse.json();
+      const periods = latestQuarterlyFacts(facts);
+      for (const period of periods) {
+        const revenue = period.revenue;
+        const eps = period.eps;
+        if (!revenue && !eps) continue;
+        const filed = [revenue?.filed, eps?.filed].filter(Boolean).sort().at(-1);
+        if (!filed) continue;
+        const accession = revenue?.accn || eps?.accn || latestAccession;
+        const document = `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${accession.replace(/-/g, "")}/`;
+        const { data: existing } = await admin.from("earnings_events")
+          .select("id,report_at,analyst_summary,nasdaq_implication,gold_implication,btc_implication,dxy_implication,invalidation,guidance_summary,schedule_source_url")
+          .eq("ticker", company.ticker)
+          .eq("fiscal_period", period.fiscal_period)
+          .maybeSingle();
+
+        const payload = {
+          ticker: company.ticker,
+          company_name: company.name,
+          fiscal_period: period.fiscal_period,
+          report_at: existing?.report_at || new Date(`${filed}T12:00:00Z`).toISOString(),
+          release_timing: "unknown",
+          event_status: revenue && eps ? "verified" : "released",
+          eps_actual: eps?.val ?? null,
+          revenue_actual: revenue?.val ?? null,
+          sec_filing_url: document,
+          release_url: document,
+          schedule_source_url: existing?.schedule_source_url || company.irUrl,
+          source_checked_at: new Date().toISOString(),
+          analyst_summary: existing?.analyst_summary ?? null,
+          nasdaq_implication: existing?.nasdaq_implication ?? null,
+          gold_implication: existing?.gold_implication ?? null,
+          btc_implication: existing?.btc_implication ?? null,
+          dxy_implication: existing?.dxy_implication ?? null,
+          invalidation: existing?.invalidation ?? null,
+          guidance_summary: existing?.guidance_summary ?? null,
+          updated_at: new Date().toISOString(),
+        };
+        const write = existing
+          ? await admin.from("earnings_events").update(payload).eq("id", existing.id)
+          : await admin.from("earnings_events").insert(payload);
+        if (write.error) throw new Error(`SEC actuals upsert: ${write.error.message}`);
+        actualsUpdated++;
+      }
+    } catch (error) {
+      errors.push({ ticker: company.ticker, source: "sec-edgar", message: error instanceof Error ? error.message : "Unknown SEC error" });
+    }
+  }
+
+  const status = errors.length === 0 ? "success" : companiesChecked > errors.length ? "partial" : "failed";
+  const summary = {
+    companies: COMPANIES.map((company) => company.ticker),
+    consensus: "Unavailable from approved free sources; estimates are intentionally left blank.",
+    actuals: "SEC XBRL reported values only; GAAP diluted EPS and reported revenue.",
+    schedule: "Official investor-relations event pages; only explicitly identified earnings events are accepted.",
+  };
+  const { error: finishError } = await admin.from("earnings_ingestion_runs").update({
+    status,
+    finished_at: new Date().toISOString(),
+    companies_checked: companiesChecked,
+    events_discovered: eventsDiscovered,
+    actuals_updated: actualsUpdated,
+    errors,
+    summary,
+  }).eq("id", run.id);
+
+  if (finishError) return json({ error: "Ingestion completed but run status could not be saved", run_id: run.id }, 500);
+  return json({ run_id: run.id, status, companies_checked: companiesChecked, events_discovered: eventsDiscovered, actuals_updated: actualsUpdated, errors, summary });
+});
