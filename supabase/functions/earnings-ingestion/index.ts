@@ -166,7 +166,7 @@ async function discoverAmazonEvents(indexHtml: string, company: Company): Promis
   const anchors = indexHtml.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi);
   for (const anchor of anchors) {
     const href = anchor[1].replace(/&amp;/g, "&");
-    if (!/news-release-details\/20\d{2}\//i.test(href)) continue;
+    if (!/to-webcast/i.test(href)) continue;
     const url = new URL(href, company.announcementUrl || company.irUrl).toString();
     if (!links.includes(url)) links.push(url);
   }
