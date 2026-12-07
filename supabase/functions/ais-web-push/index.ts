@@ -22,9 +22,15 @@ Deno.serve(async (req: Request) => {
 
   const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
   const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
-  const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:admin@intermarket-strategist.vercel.app";
+  const subject = Deno.env.get("VAPID_SUBJECT") || "https://intermarket-strategist.vercel.app";
   const url = Deno.env.get("SUPABASE_URL");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  let serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!serviceKey) {
+    try {
+      const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}") as Record<string, string>;
+      serviceKey = secretKeys.default || Object.values(secretKeys)[0] || null;
+    } catch { serviceKey = null; }
+  }
   if (!publicKey || !privateKey || !url || !serviceKey) return json({ error: "Web push secrets are not configured" }, 503);
 
   let event: DbWebhook;
