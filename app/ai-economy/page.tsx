@@ -27,7 +27,7 @@ export default async function AiEconomyPage() {
   const { data: observations, error: observationsError } = seriesIds.length
     ? await supabase
         .from("ai_economy_observations")
-        .select("id,series_id,period_start,value,unit,source_label,source_url,observed_at")
+        .select("id,series_id,period_start,period_end,value,unit,source_label,source_url,observed_at")
         .in("series_id", seriesIds)
         .order("period_start", { ascending: true })
         .limit(1500)
