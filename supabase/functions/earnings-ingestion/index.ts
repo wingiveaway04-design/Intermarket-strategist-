@@ -261,8 +261,6 @@ Deno.serve(async (req: Request) => {
       const latestFilingIndex = forms.findIndex((form) => form === "10-Q" || form === "10-K");
       if (latestFilingIndex < 0) continue;
       const latestAccession = accessions[latestFilingIndex];
-      const latestDoc = primaryDocs[latestFilingIndex] || "";
-      const latestFilingUrl = `https://www.sec.gov/Archives/edgar/data/${Number(company.cik)}/${latestAccession.replace(/-/g, "")}/${latestDoc}`;
 
       const { data: existingRows } = await admin.from("earnings_events")
         .select("sec_filing_url")
